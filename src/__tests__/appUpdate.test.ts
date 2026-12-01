@@ -1,4 +1,13 @@
-import { clampPercent, describeLaunch, describeUpdate, updateErrorMessage, type UpdateSnapshot } from '../utils/appUpdate';
+import {
+  PREVIEW_TIMING,
+  PREVIEW_TOTAL_MS,
+  clampPercent,
+  describeLaunch,
+  describeUpdate,
+  previewSnapshot,
+  updateErrorMessage,
+  type UpdateSnapshot,
+} from '../utils/appUpdate';
 
 const idle: UpdateSnapshot = {
   enabled: true,
@@ -112,5 +121,30 @@ describe('updateErrorMessage', () => {
     expect(updateErrorMessage(new Error('Network request failed'))).toMatch(/internet connection/);
     expect(updateErrorMessage(new Error('Failed to download update'))).toMatch(/internet connection/);
     expect(updateErrorMessage(new Error('boom'))).toMatch(/Something went wrong/);
+  });
+});
+
+describe('the update screen preview (Expo Go)', () => {
+  const T = PREVIEW_TIMING;
+
+  it('walks through checking, found, downloading and ready, then ends', () => {
+    expect(describeLaunch(previewSnapshot(0)!).phase).toBe('checking');
+    expect(describeLaunch(previewSnapshot(T.check + 1)!).phase).toBe('available');
+    expect(describeLaunch(previewSnapshot(T.check + T.found + 1)!).phase).toBe('downloading');
+    expect(describeLaunch(previewSnapshot(T.check + T.found + T.download + 1)!).phase).toBe('ready');
+    expect(previewSnapshot(PREVIEW_TOTAL_MS)).toBeNull();
+    expect(previewSnapshot(PREVIEW_TOTAL_MS + 5000)).toBeNull();
+  });
+
+  it('the progress bar fills smoothly from 0 to 100 percent while downloading', () => {
+    const start = T.check + T.found;
+    const percents = [0, 0.25, 0.5, 0.75, 0.999].map((f) => describeLaunch(previewSnapshot(start + f * T.download)!).percent as number);
+    expect(percents[0]).toBe(0);
+    expect(percents[4]).toBeGreaterThanOrEqual(99);
+    for (let i = 1; i < percents.length; i++) expect(percents[i]).toBeGreaterThan(percents[i - 1]);
+  });
+
+  it('is short enough not to hold the app back for long', () => {
+    expect(PREVIEW_TOTAL_MS).toBeLessThanOrEqual(7000);
   });
 });

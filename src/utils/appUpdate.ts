@@ -97,3 +97,21 @@ export function updateErrorMessage(error: { message?: string } | null | undefine
   }
   return 'Something went wrong while updating. Try again in a moment.';
 }
+
+/**
+ * Expo Go cannot download real updates of ShadowMoon (it always opens the project's current code), so there the
+ * update screen is only a preview: a pretend check and download that show how the screen looks. Times in milliseconds.
+ */
+export const PREVIEW_TIMING = { check: 1500, found: 500, download: 3500, ready: 700 } as const;
+export const PREVIEW_TOTAL_MS = PREVIEW_TIMING.check + PREVIEW_TIMING.found + PREVIEW_TIMING.download + PREVIEW_TIMING.ready;
+
+/** What the pretend update looks like `ms` after it started, or null once it is over. */
+export function previewSnapshot(ms: number): UpdateSnapshot | null {
+  const base: UpdateSnapshot = { enabled: true, checking: false, downloading: false, available: false, pending: false, restarting: false, checked: false };
+  const t = PREVIEW_TIMING;
+  if (ms < t.check) return { ...base, checking: true };
+  if (ms < t.check + t.found) return { ...base, available: true, progress: 0 };
+  if (ms < t.check + t.found + t.download) return { ...base, downloading: true, progress: (ms - t.check - t.found) / t.download };
+  if (ms < PREVIEW_TOTAL_MS) return { ...base, pending: true };
+  return null;
+}
