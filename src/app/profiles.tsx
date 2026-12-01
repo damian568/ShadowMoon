@@ -3,13 +3,15 @@ import { Redirect, router } from 'expo-router';
 import React, { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { AvatarPicker } from '../components/AvatarPicker';
+import { ProfileAvatar } from '../components/ProfileAvatar';
 import { Button, Loading } from '../components/ui';
 import { useScheme } from '../store/appearance';
 import { useAuth } from '../store/auth';
 import { useProfiles } from '../store/profiles';
 import { useSwitchProfile } from '../sync/useSwitchProfile';
 import { colors, radius, spacing, themedStyles } from '../theme';
-import { MAIN_PROFILE_ID, MAX_PROFILES, PROFILE_NAME_MAX, avatarColor, validateProfileName, type Profile } from '../utils/profiles';
+import { MAIN_PROFILE_ID, MAX_PROFILES, PROFILE_NAME_MAX, validateProfileName, type Avatar, type Profile } from '../utils/profiles';
 
 const messageOf = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Something went wrong. Please try again.');
 
@@ -24,6 +26,9 @@ export default function ProfilesScreen() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [newName, setNewName] = useState('');
+  const [newAvatar, setNewAvatar] = useState<Avatar | null>(null);
+  /** Whose picture is being chosen: an existing profile's id, 'new' for the profile being added, or nobody. */
+  const [pickerFor, setPickerFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const addRef = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -51,8 +56,9 @@ export default function ProfilesScreen() {
     setBusy(true);
     setError(null);
     try {
-      await profiles.add(newName);
+      await profiles.add(newName, newAvatar);
       setNewName('');
+      setNewAvatar(null);
     } catch (e) {
       setError(messageOf(e));
     } finally {
@@ -115,9 +121,17 @@ export default function ProfilesScreen() {
             const editing = editingId === p.id;
             return (
               <View key={p.id} style={[styles.row, i > 0 && styles.rowBorder]}>
-                <View style={[styles.avatar, { backgroundColor: avatarColor(p.id) }, current && styles.avatarCurrent]}>
-                  <Text style={styles.avatarText}>{[...p.name][0]?.toUpperCase() ?? '?'}</Text>
-                </View>
+                <Pressable
+                  onPress={() => setPickerFor(p.id)}
+                  disabled={busy || !!switching}
+                  hitSlop={6}
+                  accessibilityLabel={`Change the picture of ${p.name}`}
+                >
+                  <ProfileAvatar profile={p} ring={current} />
+                  <View style={styles.editBadge}>
+                    <Ionicons name="color-palette" size={11} color="#fff" />
+                  </View>
+                </Pressable>
 
                 {editing ? (
                   <View style={{ flex: 1, gap: spacing.sm }}>
@@ -192,18 +206,26 @@ export default function ProfilesScreen() {
         <Text style={styles.sectionTitle}>{`Add a profile (${profiles.profiles.length} of ${MAX_PROFILES})`}</Text>
         {profiles.canAdd ? (
           <>
-            <TextInput
-              ref={addRef}
-              value={newName}
-              onChangeText={(v) => { setNewName(v); if (error) setError(null); }}
-              placeholder="Name of the new profile"
-              placeholderTextColor={colors.textDim}
-              maxLength={PROFILE_NAME_MAX + 5}
-              style={[styles.input, styles.addInput]}
-              returnKeyType="done"
-              onSubmitEditing={add}
-              editable={!busy}
-            />
+            <View style={styles.addRow}>
+              <Pressable onPress={() => setPickerFor('new')} disabled={busy} hitSlop={6} accessibilityLabel="Choose a picture for the new profile">
+                <ProfileAvatar profile={{ id: 'new', name: newName.trim() || '?', avatar: newAvatar ?? undefined }} />
+                <View style={styles.editBadge}>
+                  <Ionicons name="color-palette" size={11} color="#fff" />
+                </View>
+              </Pressable>
+              <TextInput
+                ref={addRef}
+                value={newName}
+                onChangeText={(v) => { setNewName(v); if (error) setError(null); }}
+                placeholder="Name of the new profile"
+                placeholderTextColor={colors.textDim}
+                maxLength={PROFILE_NAME_MAX + 5}
+                style={[styles.input, { flex: 1 }]}
+                returnKeyType="done"
+                onSubmitEditing={add}
+                editable={!busy}
+              />
+            </View>
             <Button label="Add profile" icon="person-add-outline" onPress={add} loading={busy} disabled={newName.trim().length === 0} style={{ marginTop: spacing.md }} />
           </>
         ) : (
@@ -212,6 +234,21 @@ export default function ProfilesScreen() {
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
       </ScrollView>
+
+      {pickerFor !== null && (
+        <AvatarPicker
+          // A fresh picker for each profile, so it starts from that profile's current picture.
+          key={pickerFor}
+          visible
+          profile={
+            pickerFor === 'new'
+              ? { id: 'new', name: newName.trim() || '?', avatar: newAvatar ?? undefined }
+              : (profiles.profiles.find((p) => p.id === pickerFor) ?? { id: pickerFor, name: '?' })
+          }
+          onSave={(avatar) => (pickerFor === 'new' ? setNewAvatar(avatar) : profiles.setAvatar(pickerFor, avatar))}
+          onClose={() => setPickerFor(null)}
+        />
+      )}
     </KeyboardAvoidingView>
   );
 }
@@ -230,9 +267,20 @@ const styles = themedStyles(() => StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md },
   rowBorder: { borderTopWidth: 1, borderTopColor: colors.border },
   rowMain: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, paddingVertical: spacing.xs },
-  avatar: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
-  avatarCurrent: { borderWidth: 2, borderColor: colors.accent },
-  avatarText: { color: '#fff', fontSize: 18, fontWeight: '800' },
+  editBadge: {
+    position: 'absolute',
+    right: -3,
+    bottom: -3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: colors.accentStrong,
+    borderWidth: 2,
+    borderColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginTop: spacing.sm },
   name: { flex: 1, color: colors.text, fontSize: 16, fontWeight: '700' },
   badge: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   badgeText: { color: colors.success, fontSize: 12, fontWeight: '700' },
@@ -251,7 +299,6 @@ const styles = themedStyles(() => StyleSheet.create({
     paddingHorizontal: spacing.md,
     height: 46,
   },
-  addInput: { marginTop: spacing.sm },
   sectionTitle: { color: colors.textMuted, fontSize: 13, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.8, marginTop: spacing.xl, marginLeft: 4 },
   hint: { color: colors.textMuted, fontSize: 13, lineHeight: 18, marginTop: spacing.sm },
   error: { color: colors.danger, fontSize: 13, lineHeight: 18, marginTop: spacing.lg, textAlign: 'center' },

@@ -23,6 +23,8 @@ import {
   pickActiveProfile,
   removeProfile,
   renameProfile,
+  setProfileAvatar,
+  type Avatar,
   type Profile,
 } from '../utils/profiles';
 import { useAuth } from './auth';
@@ -63,7 +65,9 @@ export interface ProfilesApi {
   /** Choose the profile this phone uses. Use useSwitchProfile instead: it saves the open profile first. */
   select: (id: string) => void;
   /** Make a new profile (rejects with a friendly message when the name is taken or there are already 10). */
-  add: (name: string) => Promise<Profile>;
+  add: (name: string, avatar?: Avatar | null) => Promise<Profile>;
+  /** Choose the picture of a profile (null = back to the first letter). */
+  setAvatar: (id: string, avatar: Avatar | null) => Promise<void>;
   rename: (id: string, name: string) => Promise<void>;
   /** Delete a profile and everything it saved. The first profile and the open one cannot be deleted. */
   remove: (id: string) => Promise<void>;
@@ -162,11 +166,19 @@ export function ProfilesProvider({ children }: { children: React.ReactNode }) {
         if (!uid || !profiles.some((p) => p.id === id)) return;
         update((s) => ({ ...s, active: { ...s.active, [uid]: id } }));
       },
-      add: async (name) => {
+      setAvatar: async (id, avatar) => {
+        const forUid = requireUid();
+        try {
+          commitList(forUid, await changeRemoteProfiles(forUid, accountName, (current) => setProfileAvatar(current, id, avatar)));
+        } catch (e) {
+          throw friendly(e);
+        }
+      },
+      add: async (name, avatar) => {
         const forUid = requireUid();
         const id = newProfileId();
         try {
-          const next = await changeRemoteProfiles(forUid, accountName, (current) => addProfile(current, name, id, Date.now()));
+          const next = await changeRemoteProfiles(forUid, accountName, (current) => addProfile(current, name, id, Date.now(), avatar));
           commitList(forUid, next);
           return next.find((p) => p.id === id) as Profile;
         } catch (e) {
