@@ -1,4 +1,4 @@
-import { clampPercent, describeUpdate, updateErrorMessage, type UpdateSnapshot } from '../utils/appUpdate';
+import { clampPercent, describeLaunch, describeUpdate, updateErrorMessage, type UpdateSnapshot } from '../utils/appUpdate';
 
 const idle: UpdateSnapshot = {
   enabled: true,
@@ -77,6 +77,28 @@ describe('describeUpdate', () => {
     expect(describeUpdate(state({ available: true }))).toMatchObject({ phase: 'available', percent: 0, showBar: true });
     expect(describeUpdate(state({ checked: true })).phase).toBe('upToDate');
     expect(describeUpdate(idle).phase).toBe('idle');
+  });
+});
+
+describe('describeLaunch (the screen shown before the app opens)', () => {
+  it('says "Checking for updates…" from the first frame, before the library has reported anything', () => {
+    expect(describeLaunch(idle)).toMatchObject({ phase: 'checking', title: 'Checking for updates…', showBar: false });
+    expect(describeLaunch(state({ checking: true })).phase).toBe('checking');
+  });
+
+  it('keeps saying it while the check ends with "up to date", until the app opens', () => {
+    expect(describeLaunch(state({ checked: true })).phase).toBe('checking');
+  });
+
+  it('shows the download with its progress bar as soon as one starts', () => {
+    expect(describeLaunch(state({ downloading: true, progress: 0.3 }))).toMatchObject({ phase: 'downloading', percent: 30, showBar: true });
+    expect(describeLaunch(state({ available: true }))).toMatchObject({ phase: 'available', showBar: true });
+  });
+
+  it('shows ready, restarting and errors as they are', () => {
+    expect(describeLaunch(state({ pending: true })).phase).toBe('ready');
+    expect(describeLaunch(state({ restarting: true })).phase).toBe('restarting');
+    expect(describeLaunch(state({ error: 'No connection.' })).phase).toBe('error');
   });
 });
 
