@@ -4,6 +4,7 @@ import * as WebBrowser from 'expo-web-browser';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   FlatList,
   Keyboard,
   ScrollView,
@@ -48,6 +49,8 @@ const ORDERS: { key: SortOrder; label: string; icon: React.ComponentProps<typeof
 
 const COLUMNS = 3;
 const PAGE = 30;
+/** Room for the search bar and chips until they have been measured. */
+const HEADER_GUESS = 150;
 
 export default function SearchScreen() {
   useScheme();
@@ -75,6 +78,24 @@ export default function SearchScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
+
+  // The search bar and the chips slide away while you scroll down and come back as soon as you scroll up.
+  const listRef = useRef<FlatList<any>>(null);
+  const [headerH, setHeaderH] = useState(HEADER_GUESS);
+  const [scrollY] = useState(() => new Animated.Value(0));
+  const hide = useMemo(() => {
+    // Overscroll (pulling past the top) must not count as scrolling up or down.
+    const offset = scrollY.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolateLeft: 'clamp' });
+    return Animated.diffClamp(offset, 0, headerH);
+  }, [scrollY, headerH]);
+  const headerStyle = {
+    transform: [{ translateY: Animated.multiply(hide, -1) }],
+    opacity: hide.interpolate({ inputRange: [0, headerH * 0.7, headerH], outputRange: [1, 0.4, 0], extrapolate: 'clamp' }),
+  };
+  const onScroll = useMemo(
+    () => Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true }),
+    [scrollY],
+  );
 
   // "All sources" + a title: one row per source (source name on top, its titles in a line below).
   const grouped = source === 'all' && !!debounced;
@@ -109,6 +130,8 @@ export default function SearchScreen() {
   const load = useCallback(
     async (offset: number) => {
       const id = ++requestId.current;
+      // A new search starts at the top, with the search bar and chips back in view.
+      if (offset === 0) listRef.current?.scrollToOffset({ offset: 0, animated: false });
       if (offset === 0) setLoading(true);
       else setLoadingMore(true);
       setError(null);
@@ -176,6 +199,13 @@ export default function SearchScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <Animated.View
+        style={[styles.header, headerStyle]}
+        onLayout={(e) => {
+          const h = Math.round(e.nativeEvent.layout.height);
+          if (h > 0 && h !== headerH) setHeaderH(h);
+        }}
+      >
       <View style={styles.searchBar}>
         <Ionicons name="search" size={18} color={colors.textMuted} />
         <TextInput
@@ -245,13 +275,19 @@ export default function SearchScreen() {
           </ScrollView>
         )}
       </View>
+      </Animated.View>
 
       {loading && items.length === 0 ? (
-        <ActivityIndicator color={colors.accent} style={{ marginTop: 60 }} size="large" />
+        <ActivityIndicator color={colors.accent} style={{ marginTop: headerH + 60 }} size="large" />
       ) : error && items.length === 0 ? (
-        <ErrorView message={error} onRetry={() => load(0)} />
+        <View style={{ flex: 1, paddingTop: headerH }}>
+          <ErrorView message={error} onRetry={() => load(0)} />
+        </View>
       ) : (
-        <FlatList
+        <Animated.FlatList
+          ref={listRef as any}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           key={grouped ? 'grouped' : 'grid'} // numColumns can't change on a live list
           data={(grouped ? groups : items) as any[]}
           keyExtractor={(x: any) => x.id}
@@ -278,7 +314,7 @@ export default function SearchScreen() {
             )
           }
           columnWrapperStyle={grouped ? undefined : { gap: spacing.md, paddingHorizontal: spacing.lg }}
-          contentContainerStyle={{ gap: spacing.lg, paddingBottom: spacing.xl, paddingTop: spacing.sm }}
+          contentContainerStyle={{ gap: spacing.lg, paddingBottom: spacing.xl, paddingTop: headerH + spacing.sm }}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.6}
           keyboardDismissMode="on-drag"
@@ -302,6 +338,8 @@ export default function SearchScreen() {
 }
 
 const styles = themedStyles(() => StyleSheet.create({
+  // Over the list, so it can slide out of the way; its background hides the titles that pass underneath.
+  header: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, backgroundColor: colors.bg },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
