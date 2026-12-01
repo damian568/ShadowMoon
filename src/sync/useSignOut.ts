@@ -1,13 +1,12 @@
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
 import { useCallback } from 'react';
 import { Alert } from 'react-native';
 
 import { useAuth } from '../store/auth';
 import { useLibrary, useStableCallback } from '../store/library';
-import { accountLabel, type SavedAccount } from '../utils/accounts';
+import { useProfiles } from '../store/profiles';
 import { useSync } from './SyncProvider';
-import { signOutSafely, switchAccountSafely, type SignOutSteps } from './signout';
+import { signOutSafely, type SignOutSteps } from './signout';
 
 const askAboutUnsavedChanges = () =>
   new Promise<boolean>((resolve) => {
@@ -26,6 +25,7 @@ const askAboutUnsavedChanges = () =>
 function useSignOutSteps(): SignOutSteps {
   const auth = useAuth();
   const sync = useSync();
+  const profiles = useProfiles();
   const { resetAll } = useLibrary();
   return {
     flush: sync.flush,
@@ -33,6 +33,7 @@ function useSignOutSteps(): SignOutSteps {
     signOut: auth.signOut,
     reset: async () => {
       resetAll();
+      profiles.forgetAll(); // the phone forgets which profile was open
       try {
         await Image.clearDiskCache();
         await Image.clearMemoryCache();
@@ -74,40 +75,4 @@ export function useSignOut(): () => void {
       ],
     );
   }, [run]);
-}
-
-/**
- * Returns a function that switches to another saved account: after a confirmation it signs out of this one (resetting
- * this phone, exactly like Sign out) and opens the sign-in screen with the other account's email filled in, so only
- * the password has to be typed. No password is ever stored.
- */
-export function useSwitchAccount(): (to: SavedAccount) => void {
-  const steps = useSignOutSteps();
-
-  const run = useStableCallback(async (to: SavedAccount) => {
-    try {
-      await switchAccountSafely(steps, () => router.push({ pathname: '/auth/login', params: { email: to.email } }));
-    } catch (e) {
-      Alert.alert('Could not switch account', e instanceof Error ? e.message : 'Please try again.');
-    }
-  });
-
-  return useCallback(
-    (to: SavedAccount) => {
-      Alert.alert(
-        `Switch to ${accountLabel(to)}?`,
-        'You will be signed out of this account and your library and settings are removed from this phone (they stay saved in the account). Then sign in to the other account with its password.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Switch',
-            onPress: () => {
-              run(to);
-            },
-          },
-        ],
-      );
-    },
-    [run],
-  );
 }

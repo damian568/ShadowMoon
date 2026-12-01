@@ -7,6 +7,7 @@ import { UpdateOverlay } from '../components/UpdateOverlay';
 import { AppearanceProvider, useScheme } from '../store/appearance';
 import { AuthProvider } from '../store/auth';
 import { LibraryProvider } from '../store/library';
+import { ProfilesProvider } from '../store/profiles';
 import { UpdatesProvider } from '../store/updates';
 import { SyncProvider } from '../sync/SyncProvider';
 import { colors } from '../theme';
@@ -16,11 +17,13 @@ export default function RootLayout() {
     <AuthProvider>
       <LibraryProvider>
         <AppearanceProvider>
-          <SyncProvider>
-            <UpdatesProvider>
-              <ThemedNavigator />
-            </UpdatesProvider>
-          </SyncProvider>
+          <ProfilesProvider>
+            <SyncProvider>
+              <UpdatesProvider>
+                <ThemedNavigator />
+              </UpdatesProvider>
+            </SyncProvider>
+          </ProfilesProvider>
         </AppearanceProvider>
       </LibraryProvider>
     </AuthProvider>
@@ -62,7 +65,8 @@ function ThemedNavigator() {
             name="reader/[chapterId]"
             options={{ headerShown: false, animation: 'fade', gestureEnabled: true }}
           />
-          <Stack.Screen name="profile" options={{ title: 'Profile' }} />
+          <Stack.Screen name="profile" options={{ title: 'Account' }} />
+          <Stack.Screen name="profiles" options={{ title: 'Profiles' }} />
           <Stack.Screen name="app-update" options={{ title: 'App updates' }} />
           <Stack.Screen name="auth/login" options={{ title: 'Sign in', presentation: 'modal' }} />
           <Stack.Screen name="auth/register" options={{ title: 'Create account', presentation: 'modal' }} />
