@@ -1,13 +1,13 @@
-import { Redirect, useFocusEffect } from 'expo-router';
+import { Redirect, router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Field } from '../components/AuthForm';
 import { MangaCard } from '../components/MangaCard';
-import { SwitchAccountSheet, useCanSwitchAccount } from '../components/SwitchAccountSheet';
 import { Button, Loading } from '../components/ui';
 import { useAuth } from '../store/auth';
 import { useLibraryList, useStableCallback, type LibraryEntry } from '../store/library';
+import { useProfiles } from '../store/profiles';
 import { useSignOut } from '../sync/useSignOut';
 import { useScheme } from '../store/appearance';
 import { colors, radius, spacing, statusColors, themedStyles } from '../theme';
@@ -51,9 +51,7 @@ export default function ProfileScreen() {
   useScheme();
   const auth = useAuth();
   const signOut = useSignOut();
-  // The Switch account button only shows when more than one account is saved on this phone.
-  const canSwitchAccount = useCanSwitchAccount();
-  const [switchOpen, setSwitchOpen] = useState(false);
+  const profiles = useProfiles();
 
   // Pick up a confirmed email change whenever the screen is shown. The callback must keep one identity,
   // otherwise refreshing the user would re-trigger this effect in a loop.
@@ -84,27 +82,24 @@ export default function ProfileScreen() {
           <Text style={styles.email}>{auth.user.email}</Text>
         </View>
 
-        <LibraryOverview />
+        <LibraryOverview profileName={profiles.active.name} />
 
         <NicknameSection key={auth.user.displayName ?? ''} initial={auth.user.displayName ?? ''} placeholder={name} />
         <EmailSection currentEmail={auth.user.email} />
         <PasswordSection />
 
-        {canSwitchAccount && (
-          <Button
-            label="Switch account"
-            variant="secondary"
-            icon="swap-horizontal-outline"
-            onPress={() => setSwitchOpen(true)}
-            style={{ marginTop: spacing.lg }}
-          />
-        )}
-        <Button label="Sign out" variant="secondary" icon="log-out-outline" onPress={signOut} style={{ marginTop: canSwitchAccount ? spacing.sm : spacing.lg }} />
+        <Button
+          label="Switch profile"
+          variant="secondary"
+          icon="people-outline"
+          onPress={() => router.push('/profiles')}
+          style={{ marginTop: spacing.lg }}
+        />
+        <Button label="Sign out" variant="secondary" icon="log-out-outline" onPress={signOut} style={{ marginTop: spacing.sm }} />
         <Text style={styles.footnote}>
           Signing out removes your library and settings from this phone. They stay saved in your account.
         </Text>
       </ScrollView>
-      <SwitchAccountSheet visible={switchOpen} onClose={() => setSwitchOpen(false)} />
     </KeyboardAvoidingView>
   );
 }
@@ -115,7 +110,7 @@ export default function ProfileScreen() {
 
 const CARD_WIDTH = 104;
 
-function LibraryOverview() {
+function LibraryOverview({ profileName }: { profileName: string }) {
   useScheme();
   const all = useLibraryList('all');
   const reading = useLibraryList('reading');
@@ -133,7 +128,7 @@ function LibraryOverview() {
 
   return (
     <View style={{ marginTop: spacing.xl }}>
-      <Text style={styles.sectionTitle}>Your library</Text>
+      <Text style={styles.sectionTitle}>{`Library of ${profileName}`}</Text>
       <View style={styles.stats}>
         <Stat value={all.length} label="Titles" />
         <Stat value={done.length} label="Done" />
