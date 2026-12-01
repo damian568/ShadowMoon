@@ -7,6 +7,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 're
 
 import { router } from 'expo-router';
 
+import { SwitchAccountSheet, useCanSwitchAccount } from '../../components/SwitchAccountSheet';
 import { Chip, SourceIcon } from '../../components/ui';
 import { getProvider, visibleProviders, type ContentKind } from '../../providers';
 import { useAuth } from '../../store/auth';
@@ -53,6 +54,8 @@ export default function SettingsScreen() {
   const auth = useAuth();
   const sync = useSync();
   const signOut = useSignOut();
+  const canSwitchAccount = useCanSwitchAccount(); // more than one account saved on this phone
+  const [switchOpen, setSwitchOpen] = React.useState(false);
   const s = state.settings;
   const novel = s.contentKind === 'novel';
   const sources = visibleProviders(s.showMature, s.contentKind);
@@ -96,6 +99,14 @@ export default function SettingsScreen() {
               subtitle={syncSubtitle(sync)}
               onPress={() => sync.syncNow()}
             />
+            {canSwitchAccount && (
+              <Row
+                icon="swap-horizontal-outline"
+                title="Switch account"
+                subtitle="Sign in to another account saved on this phone."
+                onPress={() => setSwitchOpen(true)}
+              />
+            )}
             <Row icon="log-out-outline" title="Sign out" onPress={signOut} />
           </>
         ) : (
@@ -258,6 +269,8 @@ export default function SettingsScreen() {
           onPress={() => router.push('/app-update')}
         />
       </Group>
+
+      <SwitchAccountSheet visible={switchOpen} onClose={() => setSwitchOpen(false)} />
     </ScrollView>
   );
 }

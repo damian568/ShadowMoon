@@ -33,3 +33,14 @@ export async function signOutSafely(steps: SignOutSteps): Promise<SignOutResult>
   await steps.reset();
   return 'signed-out';
 }
+
+/**
+ * Switching accounts is a sign-out (with exactly the same safety: unsaved changes are saved or confirmed first, and
+ * nothing is cleared if signing out fails) followed by opening the sign-in screen for the other account.
+ * The sign-in screen is only opened once the sign-out really happened, and never when it was cancelled.
+ */
+export async function switchAccountSafely(steps: SignOutSteps, openSignIn: () => void): Promise<SignOutResult> {
+  const result = await signOutSafely(steps);
+  if (result === 'signed-out') openSignIn();
+  return result;
+}

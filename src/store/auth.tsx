@@ -25,6 +25,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { isFirebaseConfigured } from '../firebase/config';
 import { getFirebaseAuth } from '../firebase/client';
 import { friendlyAuthError, isWrongCredential, normalizeNickname } from '../utils/auth';
+import { rememberAccount } from './accounts';
 
 export type AuthStatus = 'unavailable' | 'loading' | 'signedOut' | 'signedIn';
 
@@ -77,6 +78,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return onAuthStateChanged(auth, (u) => {
       setUser(u ? toAuthUser(u) : null);
       setStatus(u ? 'signedIn' : 'signedOut');
+      // Remember who signed in on this phone, so the Switch account button can offer them (email and nickname only).
+      if (u) void rememberAccount(toAuthUser(u));
     });
   }, []);
 
@@ -129,6 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         runUser(async (current) => {
           await updateProfile(current, { displayName: normalizeNickname(nickname) });
           setUser((prev) => keepIfSame(prev, toAuthUser(current))); // onAuthStateChanged does not fire for profile edits
+          void rememberAccount(toAuthUser(current));
         }),
       changeEmail: (newEmail, currentPassword) =>
         runUser(async (current) => {
@@ -146,6 +150,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         try {
           await current.reload();
           setUser((prev) => keepIfSame(prev, toAuthUser(current)));
+          void rememberAccount(toAuthUser(current)); // a confirmed email change shows up here
         } catch {
           // Offline or token expired: keep showing what we have.
         }

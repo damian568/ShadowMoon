@@ -4,6 +4,7 @@ import { collection, doc, getDoc, getDocs, setDoc, writeBatch } from 'firebase/f
 import { getFirebaseDb } from '../firebase/client';
 import type { Scheme } from '../theme';
 import { chunk, docIdFor, parseSynced, type PendingUpload, type SyncedEntry } from './merge';
+import { sanitizeRemoteSettings, type RemoteSettings, type SettingsTimes, type SyncedValues } from './settingsSync';
 
 /** Firestore allows 500 writes per batch; stay well under. */
 const BATCH_SIZE = 400;
@@ -35,6 +36,20 @@ export async function fetchRemoteAppearance(uid: string): Promise<{ appearance: 
 
 export async function uploadAppearance(uid: string, appearance: Scheme, at: number): Promise<void> {
   await setDoc(doc(db(), 'users', uid, 'prefs', 'appearance'), { appearance, at });
+}
+
+/** The account's saved settings (users/{uid}/prefs/settings), or null when there are none yet or they are unreadable. */
+export async function fetchRemoteSettings(uid: string): Promise<RemoteSettings | null> {
+  const snapshot = await getDoc(doc(db(), 'users', uid, 'prefs', 'settings'));
+  return sanitizeRemoteSettings(snapshot.data());
+}
+
+/**
+ * Save changed settings. `merge` keeps the settings that are not part of this upload, so two phones that changed
+ * different settings do not wipe each other out.
+ */
+export async function uploadSettings(uid: string, values: Partial<SyncedValues>, at: SettingsTimes): Promise<void> {
+  await setDoc(doc(db(), 'users', uid, 'prefs', 'settings'), { values, at }, { merge: true });
 }
 
 /** Write titles to the cloud, replacing their documents. */

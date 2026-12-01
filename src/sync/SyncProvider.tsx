@@ -13,7 +13,8 @@ import { AppState } from 'react-native';
 import { useAuth } from '../store/auth';
 import { useLibrary, useStableCallback } from '../store/library';
 import { entriesToUpload, hashSynced } from './merge';
-import { fetchRemoteAppearance, fetchRemoteLibrary, uploadAppearance, uploadEntries } from './remote';
+import { fetchRemoteAppearance, fetchRemoteLibrary, fetchRemoteSettings, uploadAppearance, uploadEntries, uploadSettings } from './remote';
+import { settingsToUpload, type SettingsTimes } from './settingsSync';
 
 export type SyncStatus = 'off' | 'syncing' | 'synced' | 'error';
 
@@ -42,7 +43,7 @@ const messageOf = (e: unknown) => (e instanceof Error && e.message ? e.message :
 
 export function SyncProvider({ children }: { children: React.ReactNode }) {
   const auth = useAuth();
-  const { state, adoptAccount, mergeRemote, mergeAppearance } = useLibrary();
+  const { state, adoptAccount, mergeRemote, mergeAppearance, mergeSettings } = useLibrary();
   const uid = auth.status === 'signedIn' ? (auth.user?.uid ?? null) : null;
   const hydrated = state.hydrated;
 
@@ -60,12 +61,15 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const lastPullAt = useRef(0);
   /** The change time of the Dark/Light choice the cloud holds. */
   const knownAppearanceAt = useRef(0);
+  /** The change time of each setting the cloud holds. */
+  const knownSettingsAt = useRef<SettingsTimes>({});
 
   // A different account means a different cloud library.
   useEffect(() => {
     known.current.clear();
     lastPullAt.current = 0;
     knownAppearanceAt.current = 0;
+    knownSettingsAt.current = {};
   }, [uid]);
 
   const syncNow = useStableCallback(async () => {
@@ -85,6 +89,12 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
           knownAppearanceAt.current = saved.at;
           mergeAppearance(saved.appearance, saved.at);
         }
+      } catch {}
+      try {
+        // The other settings are saved with the account too, so they come back after signing in. Also not allowed to fail the sync.
+        const remoteSettings = await fetchRemoteSettings(uid);
+        knownSettingsAt.current = { ...remoteSettings?.at };
+        mergeSettings(remoteSettings);
       } catch {}
       lastPullAt.current = Date.now();
       setReadyUid(uid);
@@ -109,6 +119,17 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       try {
         await uploadAppearance(uid, state.settings.appearance, appearanceAt);
         knownAppearanceAt.current = appearanceAt;
+      } catch (e) {
+        setStatus('error');
+        setError(messageOf(e));
+        ok = false;
+      }
+    }
+    const settingsPending = settingsToUpload(state.settings, knownSettingsAt.current);
+    if (settingsPending) {
+      try {
+        await uploadSettings(uid, settingsPending.values, settingsPending.at);
+        knownSettingsAt.current = { ...knownSettingsAt.current, ...settingsPending.at };
       } catch (e) {
         setStatus('error');
         setError(messageOf(e));
@@ -194,6 +215,23 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     }, 1000);
     return () => clearTimeout(timer);
   }, [state.settings.appearance, state.settings.appearanceAt, uid, readyUid, hydrated]);
+
+  // Upload changed settings (a moment after the last change, so a burst of taps is sent once).
+  useEffect(() => {
+    if (!uid || readyUid !== uid || !hydrated) return;
+    const pending = settingsToUpload(state.settings, knownSettingsAt.current);
+    if (!pending) return;
+    const timer = setTimeout(async () => {
+      try {
+        await uploadSettings(uid, pending.values, pending.at);
+        knownSettingsAt.current = { ...knownSettingsAt.current, ...pending.at };
+      } catch (e) {
+        setStatus('error');
+        setError(messageOf(e));
+      }
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [state.settings, uid, readyUid, hydrated]);
 
   const api = useMemo<SyncApi>(
     () => ({
