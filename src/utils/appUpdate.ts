@@ -75,6 +75,19 @@ export function describeUpdate(s: UpdateSnapshot): UpdateView {
   return { phase: 'idle', percent: null, showBar: false, title: 'App updates', detail: 'Check whether a newer version is available.' };
 }
 
+/**
+ * What the start-up screen shows. It is on screen from the first frame, before the update library has said anything,
+ * so "nothing yet", "checking" and "up to date" all read as "Checking for updates…". Downloading, ready, restarting
+ * and errors are shown as they are.
+ */
+export function describeLaunch(s: UpdateSnapshot): UpdateView {
+  const view = describeUpdate(s);
+  if (view.phase === 'idle' || view.phase === 'checking' || view.phase === 'upToDate') {
+    return { phase: 'checking', percent: null, showBar: false, title: 'Checking for updates…', detail: '' };
+  }
+  return view;
+}
+
 /** A short, friendly message for an error from the update library. */
 export function updateErrorMessage(error: { message?: string } | null | undefined): string | null {
   if (!error) return null;

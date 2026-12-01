@@ -121,9 +121,16 @@ service cloud.firestore {
 
 How the merge works is described at the top of `src/sync/merge.ts`. In short: every change is time-stamped per field and per chapter, so chapters read on two phones are all kept, an explicit "mark as unread" is not undone by another phone, and the newest favourite, status and reading position win. Times come from each phone's clock. Settings are saved with the account too, so they come back when you sign in again: every setting has its own change time and the more recent change of each wins, so two phones changing different settings keep both (see `src/sync/settingsSync.ts`; the cloud copy is `users/{uid}/prefs/settings`, covered by the same Firestore rules). The Dark/Light choice is saved separately (`prefs/appearance`). All settings are reset to their defaults on the phone when you sign out, and restored from the account when you sign in. Settings chosen before the account's first sign-in on this phone become the account's.
 
+## Versions and updates
+
+- **The version number** (`version` in `app.json`, kept equal to `package.json`, shown in Settings) goes up with every feature update: **1.1.0, 1.2.0, 1.3.0…**. A fix with no new feature may use the last number (1.1.1). A full redesign makes it **2.0.0**.
+- **Updates reach installed apps over the air** (EAS Update, channel `preview`). An installed app only accepts an update with the same `runtimeVersion` (also in `app.json`, a fixed text such as `"1.0.0"`). It is fixed on purpose, so the visible version can go up without cutting installed apps off from updates.
+- **Change `runtimeVersion` only when you build a new APK/app** (for example after adding a library with native code, or changing native settings), and set it to the version of that build. Everyone then needs the new APK, and apps with the old one stop getting updates. A test (`src/__tests__/versions.test.ts`) checks the two version files agree.
+- **When an update exists**, the app shows a "Checking for updates…" screen at start-up, before the home page; if one is found it shows the download with a progress bar and restarts into it. It never waits longer than a few seconds for the check, and **Skip for now** keeps the current version. Settings → *App updates* checks by hand.
+
 ## Notes
 
 - MangaDex is run by volunteers. The app keeps requests under its rate limit (~5/s). Please support the scanlation groups and official releases.
 - The chapter language can be changed in **Settings** (English by default).
 - To regenerate the icons: `npm i --no-save sharp && node tools/make-icons.mjs assets`.
-- Pushes to `main` publish an over-the-air update to the `preview` channel via the EAS workflow in `.eas/workflows/`.
+- Pushes to `main` publish an over-the-air update to the `preview` channel via the GitHub Actions workflow in `.github/workflows/eas-update.yml`.

@@ -3,7 +3,7 @@
     "name": "ShadowMoon",
     "slug": "shadowmoon",
     "scheme": "shadowmoon",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -55,9 +55,7 @@
       }
     },
     "owner": "damyants",
-    "runtimeVersion": {
-      "policy": "appVersion"
-    },
+    "runtimeVersion": "1.0.0",
     "updates": {
       "url": "https://u.expo.dev/602e1c72-dc91-45b2-9f8a-db4441bfd59a"
     }
