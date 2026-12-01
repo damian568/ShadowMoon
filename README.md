@@ -119,7 +119,7 @@ service cloud.firestore {
 }
 ```
 
-How the merge works is described at the top of `src/sync/merge.ts`. In short: every change is time-stamped per field and per chapter, so chapters read on two phones are all kept, an explicit "mark as unread" is not undone by another phone, and the newest favourite, status and reading position win. Times come from each phone's clock. Settings are not synced, with one exception: the Dark/Light choice is saved with the account (the more recent change wins). All settings are reset to their defaults when you sign out (so the app is dark again) and the Dark/Light choice comes back when you sign in.
+How the merge works is described at the top of `src/sync/merge.ts`. In short: every change is time-stamped per field and per chapter, so chapters read on two phones are all kept, an explicit "mark as unread" is not undone by another phone, and the newest favourite, status and reading position win. Times come from each phone's clock. Settings are saved with the account too, so they come back when you sign in again: every setting has its own change time and the more recent change of each wins, so two phones changing different settings keep both (see `src/sync/settingsSync.ts`; the cloud copy is `users/{uid}/prefs/settings`, covered by the same Firestore rules). The Dark/Light choice is saved separately (`prefs/appearance`). All settings are reset to their defaults on the phone when you sign out, and restored from the account when you sign in. Settings chosen before the account's first sign-in on this phone become the account's.
 
 ## Notes
 

@@ -4,6 +4,7 @@ import { FlatList, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text,
 
 import { Field } from '../components/AuthForm';
 import { MangaCard } from '../components/MangaCard';
+import { SwitchAccountSheet, useCanSwitchAccount } from '../components/SwitchAccountSheet';
 import { Button, Loading } from '../components/ui';
 import { useAuth } from '../store/auth';
 import { useLibraryList, useStableCallback, type LibraryEntry } from '../store/library';
@@ -50,6 +51,9 @@ export default function ProfileScreen() {
   useScheme();
   const auth = useAuth();
   const signOut = useSignOut();
+  // The Switch account button only shows when more than one account is saved on this phone.
+  const canSwitchAccount = useCanSwitchAccount();
+  const [switchOpen, setSwitchOpen] = useState(false);
 
   // Pick up a confirmed email change whenever the screen is shown. The callback must keep one identity,
   // otherwise refreshing the user would re-trigger this effect in a loop.
@@ -86,11 +90,21 @@ export default function ProfileScreen() {
         <EmailSection currentEmail={auth.user.email} />
         <PasswordSection />
 
-        <Button label="Sign out" variant="secondary" icon="log-out-outline" onPress={signOut} style={{ marginTop: spacing.lg }} />
+        {canSwitchAccount && (
+          <Button
+            label="Switch account"
+            variant="secondary"
+            icon="swap-horizontal-outline"
+            onPress={() => setSwitchOpen(true)}
+            style={{ marginTop: spacing.lg }}
+          />
+        )}
+        <Button label="Sign out" variant="secondary" icon="log-out-outline" onPress={signOut} style={{ marginTop: canSwitchAccount ? spacing.sm : spacing.lg }} />
         <Text style={styles.footnote}>
           Signing out removes your library and settings from this phone. They stay saved in your account.
         </Text>
       </ScrollView>
+      <SwitchAccountSheet visible={switchOpen} onClose={() => setSwitchOpen(false)} />
     </KeyboardAvoidingView>
   );
 }

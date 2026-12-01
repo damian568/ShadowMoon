@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import React, { useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -12,9 +12,11 @@ import {
   View,
 } from 'react-native';
 
+import { useSavedAccounts } from '../store/accounts';
 import { useAuth } from '../store/auth';
 import { useScheme } from '../store/appearance';
 import { colors, radius, spacing, themedStyles } from '../theme';
+import { accountLabel } from '../utils/accounts';
 import { validateEmail, validateLogin, validateRegister, type FieldErrors } from '../utils/auth';
 import { Button } from './ui';
 
@@ -34,7 +36,12 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
   const auth = useAuth();
   const isRegister = mode === 'register';
 
-  const [email, setEmail] = useState('');
+  // Switching accounts opens this screen with the other account's email already filled in.
+  const params = useLocalSearchParams<{ email?: string }>();
+  const prefilled = typeof params.email === 'string' ? params.email : '';
+  const saved = useSavedAccounts();
+
+  const [email, setEmail] = useState(prefilled);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -130,6 +137,29 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
           }}
         />
 
+        {!isRegister && saved.length > 0 && (
+          <View style={styles.savedWrap}>
+            <Text style={styles.savedLabel}>Saved on this phone</Text>
+            <View style={styles.savedRow}>
+              {saved.map((a) => (
+                <Pressable
+                  key={a.uid}
+                  disabled={busy}
+                  onPress={() => {
+                    setEmail(a.email);
+                    setErrors({});
+                    passwordRef.current?.focus();
+                  }}
+                  style={[styles.savedChip, email.trim().toLowerCase() === a.email.toLowerCase() && styles.savedChipActive]}
+                  accessibilityLabel={`Use ${a.email}`}
+                >
+                  <Text style={styles.savedChipText} numberOfLines={1}>{accountLabel(a)}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        )}
+
         <Field
           label="Password"
           error={errors.password}
@@ -145,6 +175,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
             autoComplete: isRegister ? 'new-password' : 'current-password',
             returnKeyType: isRegister ? 'next' : 'go',
             editable: !busy,
+            autoFocus: !isRegister && prefilled.length > 0, // coming from "Switch account": only the password is left to type
             onSubmitEditing: () => (isRegister ? confirmRef.current?.focus() : submit()),
           }}
           right={
@@ -274,4 +305,18 @@ const styles = themedStyles(() => StyleSheet.create({
   switchRow: { flexDirection: 'row', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.xl },
   switchText: { color: colors.textMuted, fontSize: 14 },
   skip: { color: colors.textMuted, fontSize: 13 },
+  savedWrap: { marginTop: spacing.md },
+  savedLabel: { color: colors.textMuted, fontSize: 12, fontWeight: '600', marginBottom: spacing.xs },
+  savedRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  savedChip: {
+    maxWidth: 200,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  savedChipActive: { borderColor: colors.accent, backgroundColor: colors.surfaceAlt },
+  savedChipText: { color: colors.text, fontSize: 13, fontWeight: '600' },
 }));

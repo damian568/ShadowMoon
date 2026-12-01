@@ -1,6 +1,7 @@
 import type { Chapter, ContentKind, Manga } from '../providers/types';
 import type { Scheme } from '../theme';
 import { mergeLibrary, readLogOf, type SyncedEntry } from '../sync/merge';
+import { SYNCED_SETTING_KEYS, mergeSettings, stampChanged, type RemoteSettings, type SettingsTimes } from '../sync/settingsSync';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -53,6 +54,11 @@ export interface Settings {
   appearance: Scheme;
   /** When `appearance` was last changed (decides which copy wins when it is synced with the account). */
   appearanceAt?: number;
+  /**
+   * When each synced setting was last changed (see src/sync/settingsSync.ts). The settings are saved with the account
+   * and come back when you sign in again; for each one the more recent change wins.
+   */
+  settingsAt?: SettingsTimes;
   language: string;
   dataSaver: boolean;
   readerMode: ReaderMode;
@@ -119,6 +125,7 @@ export type Action =
   | { type: 'adoptAccount'; uid: string }
   | { type: 'mergeRemote'; remote: Record<string, SyncedEntry> }
   | { type: 'mergeAppearance'; appearance: Scheme; at: number }
+  | { type: 'mergeSettings'; remote: RemoteSettings | null; now: number }
   | { type: 'resetAll' }
   | { type: 'reset' };
 
@@ -154,6 +161,19 @@ function withEntry(state: State, m: MangaLite, fn: (e: LibraryEntry) => LibraryE
     pubStatus: m.pubStatus ?? prev.pubStatus,
   };
   return { ...state, entries: { ...state.entries, [m.id]: fn(merged) } };
+}
+
+/** Put new settings in place, with what a change of kind or language needs (used for a change made here or one that arrives from the account). */
+function applySettings(state: State, settings: Settings): State {
+  // Switching between manga and novels: the other library has not been checked for a while, so check it on arrival.
+  if (settings.contentKind !== state.settings.contentKind) return { ...state, settings, lastUpdateCheck: null };
+  if (settings.language === state.settings.language) return { ...state, settings };
+  // Chapter counts differ per language: force a clean re-sync without "new chapter" noise.
+  const entries: Record<string, LibraryEntry> = {};
+  for (const [id, e] of Object.entries(state.entries)) {
+    entries[id] = { ...e, syncedAt: undefined, latestUploadedChapter: undefined, newChapters: 0 };
+  }
+  return { ...state, settings, entries, lastUpdateCheck: null };
 }
 
 export function reducer(state: State, action: Action): State {
@@ -282,16 +302,12 @@ export function reducer(state: State, action: Action): State {
 
     case 'settings': {
       const settings = { ...state.settings, ...action.patch };
-      if (action.patch.appearance && action.patch.appearance !== state.settings.appearance) settings.appearanceAt = Date.now();
-      // Switching between manga and novels: the other library has not been checked for a while, so check it on arrival.
-      if (settings.contentKind !== state.settings.contentKind) return { ...state, settings, lastUpdateCheck: null };
-      if (settings.language === state.settings.language) return { ...state, settings };
-      // Chapter counts differ per language: force a clean re-sync without "new chapter" noise.
-      const entries: Record<string, LibraryEntry> = {};
-      for (const [id, e] of Object.entries(state.entries)) {
-        entries[id] = { ...e, syncedAt: undefined, latestUploadedChapter: undefined, newChapters: 0 };
-      }
-      return { ...state, settings, entries, lastUpdateCheck: null };
+      const now = Date.now();
+      if (action.patch.appearance && action.patch.appearance !== state.settings.appearance) settings.appearanceAt = now;
+      // Note when each synced setting changed, so the account can keep the most recent choice of each.
+      const times = stampChanged(state.settings, settings, now);
+      if (times) settings.settingsAt = times;
+      return applySettings(state, settings);
     }
 
     case 'adoptAccount': {
@@ -299,9 +315,20 @@ export function reducer(state: State, action: Action): State {
       // The phone holds another account's library: don't mix it into this account. (A phone that was never
       // synced, e.g. one used before signing in, keeps its library and merges it into the account instead.)
       const otherAccount = !!state.syncedUid;
-      // The Dark/Light choice belongs to the account too.
-      const settings = otherAccount ? { ...state.settings, appearance: DEFAULT_SETTINGS.appearance, appearanceAt: undefined } : state.settings;
+      // The Dark/Light choice and the other settings belong to the account too.
+      let settings = state.settings;
+      if (otherAccount) {
+        const reset: Record<string, unknown> = { ...state.settings, appearance: DEFAULT_SETTINGS.appearance, appearanceAt: undefined, settingsAt: undefined };
+        for (const key of SYNCED_SETTING_KEYS) reset[key] = DEFAULT_SETTINGS[key];
+        settings = reset as unknown as Settings;
+      }
       return { ...state, entries: otherAccount ? {} : state.entries, settings, syncedUid: action.uid };
+    }
+
+    // The account's saved settings arrive from the cloud: for each one the more recent change wins.
+    case 'mergeSettings': {
+      const merged = mergeSettings(state.settings, action.remote, DEFAULT_SETTINGS, action.now);
+      return merged === state.settings ? state : applySettings(state, merged);
     }
 
     // The account's saved Dark/Light choice arrives from the cloud: the more recent change wins.

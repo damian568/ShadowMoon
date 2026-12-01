@@ -5,6 +5,7 @@ import { kindOfId, usableProviderId } from '../providers';
 import type { Scheme } from '../theme';
 import type { Chapter, ContentKind, ContentRating, Manga, MangaType } from '../providers/types';
 import type { SyncedEntry } from '../sync/merge';
+import type { RemoteSettings } from '../sync/settingsSync';
 import {
   DEFAULT_SETTINGS,
   reducer,
@@ -43,6 +44,8 @@ interface LibraryApi {
   mergeRemote: (remote: Record<string, SyncedEntry>) => void;
   /** Used by the sync service: the account's saved Dark/Light choice (the more recent change wins). */
   mergeAppearance: (appearance: Scheme, at: number) => void;
+  /** Used by the sync service: merge the settings saved with the account into this phone's (the newer change of each wins). */
+  mergeSettings: (remote: RemoteSettings | null) => void;
   /** Back to a fresh install: empty library and default settings. Used when signing out. */
   resetAll: () => void;
 }
@@ -91,6 +94,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       adoptAccount: (uid) => dispatch({ type: 'adoptAccount', uid }),
       mergeRemote: (remote) => dispatch({ type: 'mergeRemote', remote }),
       mergeAppearance: (appearance, at) => dispatch({ type: 'mergeAppearance', appearance, at }),
+      mergeSettings: (remote) => dispatch({ type: 'mergeSettings', remote, now: Date.now() }),
       resetAll: () => dispatch({ type: 'resetAll' }),
     }),
     [state],
