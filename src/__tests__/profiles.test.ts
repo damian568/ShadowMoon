@@ -1,9 +1,13 @@
 import { DEFAULT_SETTINGS, reducer, type State } from '../store/reducer';
 import { switchProfileSafely, type SwitchProfileSteps } from '../sync/switchProfile';
 import {
+  AVATAR_COLORS,
+  AVATAR_ICONS,
   MAIN_PROFILE_ID,
   MAX_PROFILES,
   ProfileError,
+  parseAvatar,
+  setProfileAvatar,
   addProfile,
   avatarColor,
   canAddProfile,
@@ -220,5 +224,47 @@ describe('switchProfileSafely', () => {
     });
     await expect(switchProfileSafely(s)).resolves.toBe('cancelled');
     expect(calls).toEqual(['confirm']);
+  });
+});
+
+describe('profile pictures (avatars)', () => {
+  const rocket = { icon: 'rocket', color: AVATAR_COLORS[1] } as const;
+
+  it('offers 30 distinct icons and 10 colours', () => {
+    expect(AVATAR_ICONS).toHaveLength(30);
+    expect(new Set(AVATAR_ICONS).size).toBe(30);
+    expect(AVATAR_COLORS).toHaveLength(10);
+  });
+
+  it('accepts a known icon and colour and drops anything else', () => {
+    expect(parseAvatar(rocket)).toEqual(rocket);
+    expect(parseAvatar({ icon: 'rocket', color: '#123456' })).toBeUndefined();
+    expect(parseAvatar({ icon: 'not-an-icon', color: AVATAR_COLORS[0] })).toBeUndefined();
+    expect(parseAvatar(null)).toBeUndefined();
+    expect(parseAvatar('rocket')).toBeUndefined();
+  });
+
+  it('a new profile can start with a picture, or without one', () => {
+    expect(addProfile([main()], 'Ben', 'p1', 1, rocket)[1].avatar).toEqual(rocket);
+    expect(addProfile([main()], 'Ben', 'p1', 1)[1]).not.toHaveProperty('avatar');
+    expect(addProfile([main()], 'Ben', 'p1', 1, { icon: 'x', color: 'y' } as never)[1]).not.toHaveProperty('avatar');
+  });
+
+  it('sets, changes and clears the picture of one profile only', () => {
+    const list = [main(), { id: 'p1', name: 'Ben', createdAt: 1 }];
+    const set = setProfileAvatar(list, 'p1', rocket);
+    expect(set[1].avatar).toEqual(rocket);
+    expect(set[0]).not.toHaveProperty('avatar');
+    const cleared = setProfileAvatar(set, 'p1', null);
+    expect(cleared[1]).not.toHaveProperty('avatar');
+    expect(() => setProfileAvatar(list, 'gone', rocket)).toThrow(/no longer exists/);
+    expect(() => setProfileAvatar(list, 'p1', { icon: 'x', color: 'y' } as never)).toThrow(ProfileError);
+  });
+
+  it('the picture survives saving and reading the list, and a damaged one is ignored', () => {
+    const saved = { list: [main(), { id: 'p1', name: 'Ben', createdAt: 1, avatar: rocket }, { id: 'p2', name: 'Cy', createdAt: 2, avatar: { icon: 9 } }] };
+    const list = parseProfiles(saved, 'Ana');
+    expect(list[1].avatar).toEqual(rocket);
+    expect(list[2]).not.toHaveProperty('avatar');
   });
 });

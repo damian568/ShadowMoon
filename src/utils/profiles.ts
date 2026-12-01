@@ -8,6 +8,8 @@
  *  - every other profile uses users/{uid}/profiles/{profileId}/library and .../prefs/...
  *  - the list of profiles itself is users/{uid}/prefs/profiles.
  */
+import type Ionicons from '@expo/vector-icons/Ionicons';
+
 export const MAX_PROFILES = 10;
 export const PROFILE_NAME_MIN = 1;
 export const PROFILE_NAME_MAX = 20;
@@ -18,6 +20,44 @@ export interface Profile {
   id: string;
   name: string;
   createdAt: number;
+  /** The picture of the profile: an icon on a colour. Without one, the profile shows its first letter. */
+  avatar?: Avatar;
+}
+
+/** Icons to choose from (Ionicons names; the type check makes sure each one exists). */
+export const AVATAR_ICONS = [
+  'moon', 'planet', 'star', 'flame', 'skull', 'paw', 'rocket', 'heart', 'flash', 'leaf',
+  'flower', 'happy', 'game-controller', 'headset', 'musical-notes', 'diamond', 'trophy', 'sparkles', 'sunny', 'snow',
+  'water', 'glasses', 'book', 'bug', 'fish', 'cafe', 'pizza', 'ice-cream', 'shield', 'eye',
+] as const satisfies readonly (keyof typeof Ionicons.glyphMap)[];
+
+/** Colours to choose from, and the ones profiles get by default (see avatarColor). */
+export const AVATAR_COLORS = ['#7c5cff', '#2bb3a3', '#e0773a', '#d4527f', '#4f8fe0', '#8aa61f', '#b45be0', '#c9a227', '#3fa66a', '#e05c5c'] as const;
+
+export interface Avatar {
+  icon: (typeof AVATAR_ICONS)[number];
+  color: (typeof AVATAR_COLORS)[number];
+}
+
+/** A valid avatar from saved data, or undefined (anything unknown is dropped, so a bad value can never break the screen). */
+export function parseAvatar(raw: unknown): Avatar | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const { icon, color } = raw as Record<string, unknown>;
+  const okIcon = AVATAR_ICONS.find((i) => i === icon);
+  const okColor = AVATAR_COLORS.find((c) => c === color);
+  return okIcon && okColor ? { icon: okIcon, color: okColor } : undefined;
+}
+
+/** Give a profile this avatar, or take it away (null) so it shows its first letter again. */
+export function setProfileAvatar(list: readonly Profile[], id: string, avatar: Avatar | null): Profile[] {
+  if (!list.some((p) => p.id === id)) throw new ProfileError('This profile no longer exists.');
+  const valid = avatar === null ? null : parseAvatar(avatar);
+  if (avatar !== null && !valid) throw new ProfileError('Choose an icon and a colour.');
+  return list.map((p) => {
+    if (p.id !== id) return p;
+    const { avatar: _old, ...rest } = p;
+    return valid ? { ...rest, avatar: valid } : rest;
+  });
 }
 
 export const normalizeProfileName = (name: string): string => name.trim().replace(/\s+/g, ' ');
@@ -45,11 +85,12 @@ export function newProfileId(now: number = Date.now(), random: () => number = Ma
 export class ProfileError extends Error {}
 
 /** The list with one more profile. Throws a ProfileError (friendly text) when it is full or the name is not allowed. */
-export function addProfile(list: readonly Profile[], name: string, id: string, now: number): Profile[] {
+export function addProfile(list: readonly Profile[], name: string, id: string, now: number, avatar?: Avatar | null): Profile[] {
   if (!canAddProfile(list)) throw new ProfileError(`An account can have up to ${MAX_PROFILES} profiles.`);
   const problem = validateProfileName(name, list);
   if (problem) throw new ProfileError(problem);
-  return [...list, { id, name: normalizeProfileName(name), createdAt: now }];
+  const picture = parseAvatar(avatar);
+  return [...list, { id, name: normalizeProfileName(name), createdAt: now, ...(picture ? { avatar: picture } : {}) }];
 }
 
 export function renameProfile(list: readonly Profile[], id: string, name: string): Profile[] {
@@ -77,11 +118,17 @@ export function parseProfiles(raw: unknown, accountName: string): Profile[] {
   const seen = new Set<string>();
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
-    const { id, name, createdAt } = item as Record<string, unknown>;
+    const { id, name, createdAt, avatar } = item as Record<string, unknown>;
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(id) || seen.has(id)) continue;
     if (typeof name !== 'string' || !normalizeProfileName(name)) continue;
     seen.add(id);
-    out.push({ id, name: normalizeProfileName(name).slice(0, PROFILE_NAME_MAX), createdAt: typeof createdAt === 'number' ? createdAt : 0 });
+    const picture = parseAvatar(avatar);
+    out.push({
+      id,
+      name: normalizeProfileName(name).slice(0, PROFILE_NAME_MAX),
+      createdAt: typeof createdAt === 'number' ? createdAt : 0,
+      ...(picture ? { avatar: picture } : {}),
+    });
   }
   if (!seen.has(MAIN_PROFILE_ID)) out.unshift(...defaultProfiles(accountName));
   else out.sort((a, b) => (a.id === MAIN_PROFILE_ID ? -1 : b.id === MAIN_PROFILE_ID ? 1 : 0));
@@ -103,7 +150,6 @@ export const profileBase = (uid: string, profileId: string): string[] =>
   profileId === MAIN_PROFILE_ID ? ['users', uid] : ['users', uid, 'profiles', profileId];
 
 /** A steady colour for a profile's round picture, from its id, so every profile looks different. */
-export const AVATAR_COLORS = ['#7c5cff', '#2bb3a3', '#e0773a', '#d4527f', '#4f8fe0', '#8aa61f', '#b45be0', '#c9a227', '#3fa66a', '#e05c5c'] as const;
 export function avatarColor(id: string): string {
   let h = 0;
   for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;

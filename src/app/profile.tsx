@@ -4,6 +4,7 @@ import { FlatList, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text,
 
 import { Field } from '../components/AuthForm';
 import { MangaCard } from '../components/MangaCard';
+import { ProfileAvatar } from '../components/ProfileAvatar';
 import { Button, Loading } from '../components/ui';
 import { useAuth } from '../store/auth';
 import { useLibraryList, useStableCallback, type LibraryEntry } from '../store/library';
@@ -75,9 +76,7 @@ export default function ProfileScreen() {
         keyboardDismissMode="on-drag"
       >
         <View style={styles.header}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{[...name][0]?.toUpperCase() ?? '?'}</Text>
-          </View>
+          <ProfileAvatar profile={profiles.active} size={84} />
           <Text style={styles.name}>{name}</Text>
           <Text style={styles.email}>{auth.user.email}</Text>
         </View>
@@ -348,15 +347,6 @@ function PasswordSection() {
 
 const styles = themedStyles(() => StyleSheet.create({
   header: { alignItems: 'center', marginTop: spacing.md },
-  avatar: {
-    width: 84,
-    height: 84,
-    borderRadius: 42,
-    backgroundColor: colors.accentStrong,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarText: { color: '#fff', fontSize: 36, fontWeight: '800' },
   name: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: spacing.md },
   email: { color: colors.textMuted, fontSize: 14, marginTop: 2 },
   sectionTitle: {

@@ -7,6 +7,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 're
 
 import { router } from 'expo-router';
 
+import { ProfileAvatar } from '../../components/ProfileAvatar';
 import { Chip, SourceIcon } from '../../components/ui';
 import { getProvider, visibleProviders, type ContentKind } from '../../providers';
 import { useAuth } from '../../store/auth';
@@ -101,6 +102,7 @@ export default function SettingsScreen() {
             />
             <Row
               icon="people-outline"
+              leading={<ProfileAvatar profile={profiles.active} size={34} />}
               title={`Profile: ${profiles.active.name}`}
               subtitle={`Switch or add a profile (${profiles.profiles.length} of ${MAX_PROFILES}). Each has its own library and settings.`}
               onPress={() => router.push('/profiles')}
@@ -288,8 +290,10 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-function Row({ icon, title, subtitle, right, onPress, danger }: {
+function Row({ icon, leading, title, subtitle, right, onPress, danger }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
+  /** Shown instead of the icon (for example a profile picture). */
+  leading?: React.ReactNode;
   title: string;
   subtitle?: string;
   right?: React.ReactNode;
@@ -299,7 +303,7 @@ function Row({ icon, title, subtitle, right, onPress, danger }: {
   useScheme();
   return (
     <Pressable onPress={onPress} disabled={!onPress} style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}>
-      <Ionicons name={icon} size={20} color={danger ? colors.danger : colors.accent} />
+      {leading ?? <Ionicons name={icon} size={20} color={danger ? colors.danger : colors.accent} />}
       <View style={{ flex: 1 }}>
         <Text style={[styles.rowTitle, danger && { color: colors.danger }]}>{title}</Text>
         {subtitle ? <Text style={styles.rowSub}>{subtitle}</Text> : null}
