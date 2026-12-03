@@ -1,16 +1,14 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as ImagePicker from 'expo-image-picker';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { ActivityIndicator, Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useScheme } from '../store/appearance';
-import { useAuth } from '../store/auth';
-import { readConsent } from '../store/photoConsent';
 import { useProfiles } from '../store/profiles';
 import { colors, radius, spacing, themedStyles } from '../theme';
-import { accessLabel, accessState, profileAccessState, type AccessKind } from '../utils/permissions';
+import { accessLabel, accessState, type AccessKind } from '../utils/permissions';
 import { pickProfilePhoto, type PhotoSource } from '../utils/pickPhoto';
-import { spaceKey, type Avatar, type Profile } from '../utils/profiles';
+import type { Avatar, Profile } from '../utils/profiles';
 import { AvatarPicker } from './AvatarPicker';
 import { ProfileAvatar } from './ProfileAvatar';
 
@@ -21,24 +19,14 @@ import { ProfileAvatar } from './ProfileAvatar';
 export function PictureSheet({ visible, profile, onClose }: { visible: boolean; profile: Profile; onClose: () => void }) {
   useScheme();
   const profiles = useProfiles();
-  const auth = useAuth();
-  const profileKey = spaceKey(auth.user?.uid ?? '', profile.id);
   const [busy, setBusy] = useState<PhotoSource | 'remove' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [iconOpen, setIconOpen] = useState(false);
   // What the phone allows right now (shown below the options, refreshed after each use).
   const [cameraPermission, , refreshCamera] = ImagePicker.useCameraPermissions();
   const [photosPermission, , refreshPhotos] = ImagePicker.useMediaLibraryPermissions();
-  // Every profile agrees for itself: this profile's own answers, on top of what the phone allows.
-  const [agreed, setAgreed] = useState({ camera: false, photos: false });
-  const loadAgreed = useCallback(() => {
-    void readConsent(profileKey).then(setAgreed);
-  }, [profileKey]);
-  useEffect(() => {
-    loadAgreed();
-  }, [loadAgreed, visible]);
-  const camera = profileAccessState(accessState(cameraPermission), agreed.camera);
-  const photos = profileAccessState(accessState(photosPermission), agreed.photos);
+  const camera = accessState(cameraPermission);
+  const photos = accessState(photosPermission);
 
   const close = () => {
     setError(null);
@@ -50,7 +38,7 @@ export function PictureSheet({ visible, profile, onClose }: { visible: boolean; 
     setBusy(source);
     setError(null);
     try {
-      const photo = await pickProfilePhoto(source, { key: profileKey, name: profile.name });
+      const photo = await pickProfilePhoto(source);
       if (photo) {
         await profiles.setPhoto(profile.id, photo);
         close();
@@ -61,7 +49,6 @@ export function PictureSheet({ visible, profile, onClose }: { visible: boolean; 
       setBusy(null);
       void refreshCamera();
       void refreshPhotos();
-      loadAgreed();
     }
   };
 
@@ -109,7 +96,7 @@ export function PictureSheet({ visible, profile, onClose }: { visible: boolean; 
               <Text style={styles.accessTitle}>What ShadowMoon may use on this phone</Text>
               <AccessRow kind="camera" state={camera} />
               <AccessRow kind="photos" state={photos} />
-              <Text style={styles.accessHint}>Every profile is asked for itself the first time it uses the camera or your photos, even if another profile already allowed it.</Text>
+              <Text style={styles.accessHint}>The phone asks you the first time, and these settings are the same for every profile.</Text>
             </View>
 
             <Pressable onPress={close} hitSlop={8} style={styles.cancel}>

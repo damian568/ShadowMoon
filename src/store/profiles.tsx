@@ -10,7 +10,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { clearConsents } from './photoConsent';
 import { changeRemoteProfiles, deleteRemoteProfileData, fetchRemoteProfiles } from '../sync/remote';
 import { nicknameFor } from '../utils/auth';
 import {
@@ -219,7 +218,6 @@ export function ProfilesProvider({ children }: { children: React.ReactNode }) {
         } catch {}
       },
       forgetAll: () => {
-        void clearConsents(); // the phone forgets what each profile agreed to
         setCloud(null);
         update(() => EMPTY);
       },
