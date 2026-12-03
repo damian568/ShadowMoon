@@ -4,10 +4,15 @@ import {
   AVATAR_COLORS,
   AVATAR_ICONS,
   MAIN_PROFILE_ID,
+  MAX_PHOTO_CHARS,
   MAX_PROFILES,
+  PHOTO_PREFIX,
   ProfileError,
   parseAvatar,
+  parsePhoto,
+  photoFromBase64,
   setProfileAvatar,
+  setProfilePhoto,
   addProfile,
   avatarColor,
   canAddProfile,
@@ -266,5 +271,64 @@ describe('profile pictures (avatars)', () => {
     const list = parseProfiles(saved, 'Ana');
     expect(list[1].avatar).toEqual(rocket);
     expect(list[2]).not.toHaveProperty('avatar');
+  });
+});
+
+describe('profile photos', () => {
+  const photo = `${PHOTO_PREFIX}/9j/4AAQSkZJRgABAQ==`;
+
+  it('accepts a small JPEG data address and rejects everything else', () => {
+    expect(parsePhoto(photo)).toBe(photo);
+    expect(parsePhoto('data:image/png;base64,AAAA')).toBeUndefined();
+    expect(parsePhoto('https://example.com/me.jpg')).toBeUndefined();
+    expect(parsePhoto(`${PHOTO_PREFIX}`)).toBeUndefined();
+    expect(parsePhoto(`${PHOTO_PREFIX}not base64 !!`)).toBeUndefined();
+    expect(parsePhoto(null)).toBeUndefined();
+    expect(parsePhoto(5)).toBeUndefined();
+  });
+
+  it('refuses a photo that is too big to keep in the account', () => {
+    const big = `${PHOTO_PREFIX}${'A'.repeat(MAX_PHOTO_CHARS)}`;
+    expect(parsePhoto(big)).toBeUndefined();
+    expect(photoFromBase64('A'.repeat(MAX_PHOTO_CHARS))).toBeUndefined();
+    expect(photoFromBase64('AAAA')).toBe(`${PHOTO_PREFIX}AAAA`);
+    expect(photoFromBase64(undefined)).toBeUndefined();
+  });
+
+  it('a photo fits ten profiles inside one Firestore document (1 MB)', () => {
+    expect(MAX_PHOTO_CHARS * MAX_PROFILES).toBeLessThan(900_000);
+  });
+
+  it('sets and removes the photo of one profile only', () => {
+    const list = [main(), { id: 'p1', name: 'Ben', createdAt: 1 }];
+    const set = setProfilePhoto(list, 'p1', photo);
+    expect(set[1].photo).toBe(photo);
+    expect(set[0]).not.toHaveProperty('photo');
+    expect(setProfilePhoto(set, 'p1', null)[1]).not.toHaveProperty('photo');
+    expect(() => setProfilePhoto(list, 'gone', photo)).toThrow(/no longer exists/);
+    expect(() => setProfilePhoto(list, 'p1', 'nonsense')).toThrow(/too big/);
+  });
+
+  it('keeps the icon picture when the photo is removed', () => {
+    const icon = { icon: 'rocket', color: AVATAR_COLORS[1] } as const;
+    const list = setProfilePhoto(setProfileAvatar([main()], MAIN_PROFILE_ID, icon), MAIN_PROFILE_ID, photo);
+    expect(list[0]).toMatchObject({ avatar: icon, photo });
+    expect(setProfilePhoto(list, MAIN_PROFILE_ID, null)[0].avatar).toEqual(icon);
+  });
+
+  it('choosing an icon replaces the photo: a profile has one picture', () => {
+    const icon = { icon: 'rocket', color: AVATAR_COLORS[1] } as const;
+    const withPhoto = setProfilePhoto([main()], MAIN_PROFILE_ID, photo);
+    const next = setProfileAvatar(withPhoto, MAIN_PROFILE_ID, icon);
+    expect(next[0].avatar).toEqual(icon);
+    expect(next[0]).not.toHaveProperty('photo');
+    expect(setProfileAvatar(withPhoto, MAIN_PROFILE_ID, null)[0]).not.toHaveProperty('photo');
+  });
+
+  it('the photo survives saving and reading the list, and a damaged one is ignored', () => {
+    const saved = { list: [main(), { id: 'p1', name: 'Ben', createdAt: 1, photo }, { id: 'p2', name: 'Cy', createdAt: 2, photo: 'data:text/html,<script>' }] };
+    const list = parseProfiles(saved, 'Ana');
+    expect(list[1].photo).toBe(photo);
+    expect(list[2]).not.toHaveProperty('photo');
   });
 });

@@ -1,9 +1,11 @@
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Field } from '../components/AuthForm';
 import { MangaCard } from '../components/MangaCard';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { PictureSheet } from '../components/PictureSheet';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { Button, Loading } from '../components/ui';
 import { useAuth } from '../store/auth';
@@ -53,6 +55,7 @@ export default function ProfileScreen() {
   const auth = useAuth();
   const signOut = useSignOut();
   const profiles = useProfiles();
+  const [pictureOpen, setPictureOpen] = useState(false);
 
   // Pick up a confirmed email change whenever the screen is shown. The callback must keep one identity,
   // otherwise refreshing the user would re-trigger this effect in a loop.
@@ -76,7 +79,13 @@ export default function ProfileScreen() {
         keyboardDismissMode="on-drag"
       >
         <View style={styles.header}>
-          <ProfileAvatar profile={profiles.active} size={84} />
+          <Pressable onPress={() => setPictureOpen(true)} hitSlop={8} accessibilityLabel="Change the profile picture">
+            <ProfileAvatar profile={profiles.active} size={84} />
+            <View style={styles.cameraBadge}>
+              <Ionicons name="camera" size={14} color="#fff" />
+            </View>
+          </Pressable>
+          <Text style={styles.changePicture}>Change picture</Text>
           <Text style={styles.name}>{name}</Text>
           <Text style={styles.email}>{auth.user.email}</Text>
         </View>
@@ -99,6 +108,7 @@ export default function ProfileScreen() {
           Signing out removes your library and settings from this phone. They stay saved in your account.
         </Text>
       </ScrollView>
+      <PictureSheet visible={pictureOpen} profile={profiles.active} onClose={() => setPictureOpen(false)} />
     </KeyboardAvoidingView>
   );
 }
@@ -347,7 +357,21 @@ function PasswordSection() {
 
 const styles = themedStyles(() => StyleSheet.create({
   header: { alignItems: 'center', marginTop: spacing.md },
-  name: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: spacing.md },
+  cameraBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.accentStrong,
+    borderWidth: 2,
+    borderColor: colors.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  changePicture: { color: colors.accent, fontSize: 13, fontWeight: '700', marginTop: spacing.sm },
+  name: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: spacing.sm },
   email: { color: colors.textMuted, fontSize: 14, marginTop: 2 },
   sectionTitle: {
     color: colors.textMuted,
