@@ -24,6 +24,7 @@ import {
   removeProfile,
   renameProfile,
   setProfileAvatar,
+  setProfilePhoto,
   type Avatar,
   type Profile,
 } from '../utils/profiles';
@@ -66,8 +67,10 @@ export interface ProfilesApi {
   select: (id: string) => void;
   /** Make a new profile (rejects with a friendly message when the name is taken or there are already 10). */
   add: (name: string, avatar?: Avatar | null) => Promise<Profile>;
-  /** Choose the picture of a profile (null = back to the first letter). */
+  /** Choose the picture of a profile (null = back to the first letter). Replaces a photo. */
   setAvatar: (id: string, avatar: Avatar | null) => Promise<void>;
+  /** Give a profile a photo (a small JPEG data address), or take it away (null). */
+  setPhoto: (id: string, photo: string | null) => Promise<void>;
   rename: (id: string, name: string) => Promise<void>;
   /** Delete a profile and everything it saved. The first profile and the open one cannot be deleted. */
   remove: (id: string) => Promise<void>;
@@ -170,6 +173,14 @@ export function ProfilesProvider({ children }: { children: React.ReactNode }) {
         const forUid = requireUid();
         try {
           commitList(forUid, await changeRemoteProfiles(forUid, accountName, (current) => setProfileAvatar(current, id, avatar)));
+        } catch (e) {
+          throw friendly(e);
+        }
+      },
+      setPhoto: async (id, photo) => {
+        const forUid = requireUid();
+        try {
+          commitList(forUid, await changeRemoteProfiles(forUid, accountName, (current) => setProfilePhoto(current, id, photo)));
         } catch (e) {
           throw friendly(e);
         }

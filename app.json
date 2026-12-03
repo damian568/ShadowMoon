@@ -3,7 +3,7 @@
     "name": "ShadowMoon",
     "slug": "shadowmoon",
     "scheme": "shadowmoon",
-    "version": "1.4.1",
+    "version": "1.5.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -42,6 +42,14 @@
           "backgroundColor": "#0A0A14"
         }
       ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "ShadowMoon uses your photos so you can choose a profile picture.",
+          "cameraPermission": "ShadowMoon uses the camera so you can take a profile picture.",
+          "microphonePermission": false
+        }
+      ],
       "expo-font"
     ],
     "extra": {
@@ -55,7 +63,7 @@
       }
     },
     "owner": "damyants",
-    "runtimeVersion": "1.0.0",
+    "runtimeVersion": "1.5.0",
     "updates": {
       "url": "https://u.expo.dev/602e1c72-dc91-45b2-9f8a-db4441bfd59a"
     }

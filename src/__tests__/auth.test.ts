@@ -1,10 +1,26 @@
 import {
   MIN_PASSWORD_LENGTH,
   friendlyAuthError,
+  isNicknameChanged,
   validateEmail,
   validateLogin,
   validateRegister,
 } from '../utils/auth';
+
+describe('isNicknameChanged (decides when "Save nickname" shows)', () => {
+  it('is false for the saved nickname, also with extra spaces', () => {
+    expect(isNicknameChanged('Ana', 'Ana')).toBe(false);
+    expect(isNicknameChanged('  Ana  ', 'Ana')).toBe(false);
+    expect(isNicknameChanged('Ana   Maria', 'Ana Maria')).toBe(false);
+    expect(isNicknameChanged('', '')).toBe(false);
+  });
+  it('is true when the text really differs', () => {
+    expect(isNicknameChanged('Ana B', 'Ana')).toBe(true);
+    expect(isNicknameChanged('', 'Ana')).toBe(true); // cleared
+    expect(isNicknameChanged('Ana', '')).toBe(true); // first nickname
+    expect(isNicknameChanged('ana', 'Ana')).toBe(true); // capitals count
+  });
+});
 
 describe('validateEmail', () => {
   it.each(['a@b.co', 'name.surname+tag@example.com', '  padded@example.org  '])('accepts %p', (email) => {

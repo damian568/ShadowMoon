@@ -66,6 +66,7 @@ function ThemedNavigator() {
             options={{ headerShown: false, animation: 'fade', gestureEnabled: true }}
           />
           <Stack.Screen name="profile" options={{ title: 'Account' }} />
+          <Stack.Screen name="account-settings" options={{ title: 'Account settings' }} />
           <Stack.Screen name="profiles" options={{ title: 'Profiles' }} />
           <Stack.Screen name="app-update" options={{ title: 'App updates' }} />
           <Stack.Screen name="auth/login" options={{ title: 'Sign in', presentation: 'modal' }} />

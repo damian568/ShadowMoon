@@ -22,6 +22,36 @@ export interface Profile {
   createdAt: number;
   /** The picture of the profile: an icon on a colour. Without one, the profile shows its first letter. */
   avatar?: Avatar;
+  /** A photo (from the gallery or the camera) as a small JPEG data address. When there is one, it is shown instead of the icon. */
+  photo?: string;
+}
+
+/**
+ * A photo is stored inside the account's list of profiles (a Firestore document is limited to 1 MB for all 10
+ * profiles), so it is shrunk to a small JPEG first and must stay under this many characters.
+ */
+export const PHOTO_PREFIX = 'data:image/jpeg;base64,';
+export const MAX_PHOTO_CHARS = 45_000;
+
+/** The photo if it looks like one of ours (a small JPEG data address), otherwise undefined. */
+export function parsePhoto(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || raw.length > MAX_PHOTO_CHARS || !raw.startsWith(PHOTO_PREFIX)) return undefined;
+  return /^[A-Za-z0-9+/]+={0,2}$/.test(raw.slice(PHOTO_PREFIX.length)) && raw.length > PHOTO_PREFIX.length ? raw : undefined;
+}
+
+/** A picked image's base64 text as a photo, or undefined when it is empty or too big to keep. */
+export const photoFromBase64 = (base64: string | undefined | null): string | undefined => parsePhoto(`${PHOTO_PREFIX}${base64 ?? ''}`);
+
+/** Give a profile this photo, or take it away (null; its icon picture or first letter shows again). */
+export function setProfilePhoto(list: readonly Profile[], id: string, photo: string | null): Profile[] {
+  if (!list.some((p) => p.id === id)) throw new ProfileError('This profile no longer exists.');
+  const valid = photo === null ? null : parsePhoto(photo);
+  if (photo !== null && !valid) throw new ProfileError('This photo is too big. Try another one.');
+  return list.map((p) => {
+    if (p.id !== id) return p;
+    const { photo: _old, ...rest } = p;
+    return valid ? { ...rest, photo: valid } : rest;
+  });
 }
 
 /** Icons to choose from (Ionicons names; the type check makes sure each one exists). */
@@ -55,7 +85,8 @@ export function setProfileAvatar(list: readonly Profile[], id: string, avatar: A
   if (avatar !== null && !valid) throw new ProfileError('Choose an icon and a colour.');
   return list.map((p) => {
     if (p.id !== id) return p;
-    const { avatar: _old, ...rest } = p;
+    // An icon picture replaces a photo: a profile has one picture.
+    const { avatar: _old, photo: _photo, ...rest } = p;
     return valid ? { ...rest, avatar: valid } : rest;
   });
 }
@@ -118,16 +149,18 @@ export function parseProfiles(raw: unknown, accountName: string): Profile[] {
   const seen = new Set<string>();
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
-    const { id, name, createdAt, avatar } = item as Record<string, unknown>;
+    const { id, name, createdAt, avatar, photo } = item as Record<string, unknown>;
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(id) || seen.has(id)) continue;
     if (typeof name !== 'string' || !normalizeProfileName(name)) continue;
     seen.add(id);
     const picture = parseAvatar(avatar);
+    const image = parsePhoto(photo);
     out.push({
       id,
       name: normalizeProfileName(name).slice(0, PROFILE_NAME_MAX),
       createdAt: typeof createdAt === 'number' ? createdAt : 0,
       ...(picture ? { avatar: picture } : {}),
+      ...(image ? { photo: image } : {}),
     });
   }
   if (!seen.has(MAIN_PROFILE_ID)) out.unshift(...defaultProfiles(accountName));
