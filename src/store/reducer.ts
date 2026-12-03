@@ -1,6 +1,7 @@
 import type { Chapter, ContentKind, Manga } from '../providers/types';
 import type { Scheme } from '../theme';
 import { mergeLibrary, readLogOf, type SyncedEntry } from '../sync/merge';
+import { chaptersAfterLastRead } from '../utils/newChapters';
 import { SYNCED_SETTING_KEYS, mergeSettings, stampChanged, type RemoteSettings, type SettingsTimes } from '../sync/settingsSync';
 
 // ---------------------------------------------------------------------------
@@ -33,6 +34,11 @@ export interface LibraryEntry extends MangaLite {
   lastReadAt?: number;
   addedAt: number;
   syncedAt?: number;
+  /**
+   * Came from the account and has not been compared with its source yet. The next update check does that, and
+   * works out new chapters for a finished title even when the account has no saved chapter count for it.
+   */
+  cloudFresh?: boolean;
   // --- change times used to merge this entry with the cloud copy (see src/sync/merge.ts) ---
   /** chapter key -> +time when read, -time when marked unread. */
   readLog?: Record<string, number>;
@@ -109,6 +115,8 @@ export interface UpdateResult {
   totalChapters?: number;
   latestChapterLabel?: string;
   latestChapterAt?: string;
+  /** The chapters' keys, oldest first (only for titles whose chapter list was just fetched). */
+  chapterKeys?: string[];
 }
 
 export type Action =
@@ -242,9 +250,15 @@ export function reducer(state: State, action: Action): State {
         // Opening a Done title and finding more chapters than before means there is more to read.
         ...withStatus(
           e,
-          e.status === 'completed' && e.totalChapters > 0 && action.chapters.length > e.totalChapters ? 'reading' : e.status,
+          e.status === 'completed' &&
+            ((e.totalChapters > 0 && action.chapters.length > e.totalChapters) ||
+              // From the account with no saved chapter count: chapters after the last one read are new.
+              (!!e.cloudFresh && !e.syncedAt && chaptersAfterLastRead(action.chapters.map((c) => c.key), e.readChapters) > 0))
+            ? 'reading'
+            : e.status,
           now,
         ),
+        cloudFresh: undefined,
         totalChapters: action.chapters.length,
         latestChapterLabel: last ? (last.chapter ? `Ch. ${last.chapter}` : 'Oneshot') : e.latestChapterLabel,
         latestChapterAt: last?.readableAt ?? e.latestChapterAt,
@@ -270,7 +284,13 @@ export function reducer(state: State, action: Action): State {
         if (!e) continue;
         const next: LibraryEntry = { ...e, ...(r.meta ?? {}), latestUploadedChapter: r.latestUploadedChapter };
         if (r.totalChapters !== undefined) {
-          const delta = e.syncedAt ? Math.max(0, r.totalChapters - e.totalChapters) : 0;
+          // How many chapters are new: against the count saved last time. With no saved count (a library that just
+          // came from the account) a Done title's new chapters are the ones after the last chapter read.
+          let delta = e.syncedAt ? Math.max(0, r.totalChapters - e.totalChapters) : 0;
+          if (!e.syncedAt && e.cloudFresh && e.status === 'completed' && r.chapterKeys) {
+            delta = chaptersAfterLastRead(r.chapterKeys, e.readChapters);
+          }
+          next.cloudFresh = undefined; // compared with the source now
           next.totalChapters = r.totalChapters;
           next.latestChapterLabel = r.latestChapterLabel ?? e.latestChapterLabel;
           next.latestChapterAt = r.latestChapterAt ?? e.latestChapterAt;
@@ -322,7 +342,14 @@ export function reducer(state: State, action: Action): State {
         for (const key of SYNCED_SETTING_KEYS) reset[key] = DEFAULT_SETTINGS[key];
         settings = reset as unknown as Settings;
       }
-      return { ...state, entries: otherAccount ? {} : state.entries, settings, syncedUid: action.uid };
+      // The other profile's library has not been checked for new chapters yet: do it as soon as it arrives.
+      return {
+        ...state,
+        entries: otherAccount ? {} : state.entries,
+        settings,
+        syncedUid: action.uid,
+        lastUpdateCheck: otherAccount ? null : state.lastUpdateCheck,
+      };
     }
 
     // The account's saved settings arrive from the cloud: for each one the more recent change wins.

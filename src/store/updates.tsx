@@ -1,8 +1,16 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { getChapters, getMangaByIds, primeChapterCache } from '../providers';
+import { getChapters, getMangaByIds, primeChapterCache, splitId } from '../providers';
+import { interleaveBy, runPool, withTimeout } from '../utils/async';
 import { libraryOfKind, toLite, useLibrary, useStableCallback, type UpdateResult } from './library';
+
+/** Chapter lists fetched at the same time. Each website is still asked politely (see src/providers/html.ts). */
+const REFRESH_PARALLEL = 4;
+/** A source that does not send a title's chapters within this long is skipped for now and tried again next time. */
+const CHAPTERS_TIMEOUT_MS = 30_000;
+/** Found updates are put into the library in groups of this many, so the Updates page fills while checking. */
+const FLUSH_EVERY = 4;
 
 interface UpdatesApi {
   checking: boolean;
@@ -21,57 +29,114 @@ const Ctx = createContext<UpdatesApi | null>(null);
  */
 export function UpdatesProvider({ children }: { children: React.ReactNode }) {
   const { state, applyUpdates } = useLibrary();
-  const [checking, setChecking] = useState(false);
-  const [progress, setProgress] = useState<UpdatesApi['progress']>(null);
-  const [error, setError] = useState<string | null>(null);
-  const running = useRef(false);
+  const kind = state.settings.contentKind;
+
+  // A check belongs to one library: this profile's manga, or this profile's light novels. When the profile or the kind
+  // changes, the check that was running is dropped (it never touches the library now on screen) and what the page
+  // shows ("Checking 12/40…", errors) is only ever about the library in view.
+  const scope = `${state.syncedUid ?? ''}|${kind}`;
+  const scopeRef = useRef(scope);
+  useLayoutEffect(() => {
+    scopeRef.current = scope;
+  });
+  /** The scope of the check that is running (one at a time). */
+  const running = useRef<string | null>(null);
+  const [checkingScope, setCheckingScope] = useState<string | null>(null);
+  const [progressOf, setProgressOf] = useState<{ scope: string; done: number; total: number } | null>(null);
+  const [errorOf, setErrorOf] = useState<{ scope: string; message: string } | null>(null);
+  const checking = checkingScope === scope;
+  const progress = useMemo<UpdatesApi['progress']>(
+    () => (progressOf && progressOf.scope === scope ? { done: progressOf.done, total: progressOf.total } : null),
+    [progressOf, scope],
+  );
+  const error = errorOf && errorOf.scope === scope ? errorOf.message : null;
 
   const checkNow = useStableCallback(async () => {
-    if (running.current) return;
+    const mine = scope;
+    if (running.current === mine) return;
+    // Still the library on screen, and still the check that was started for it?
+    const alive = () => scopeRef.current === mine && running.current === mine;
     const tracked = libraryOfKind(state.entries, state.settings.contentKind);
     const language = state.settings.language;
-    running.current = true;
-    setChecking(true);
-    setError(null);
-    const results: UpdateResult[] = [];
+    const entries = state.entries;
+    running.current = mine; // a check running for another library is dropped by this
+    setCheckingScope(mine);
+    setErrorOf(null);
+    const report = (done: number, total: number) => {
+      if (alive()) setProgressOf({ scope: mine, done, total });
+    };
+    // Results are put into the library as they come in (not all at the end), so the Updates page fills up while the
+    // check is still running and a slow source never hides what the fast ones already found.
+    let waiting: UpdateResult[] = [];
+    const flush = () => {
+      if (waiting.length === 0) return;
+      if (alive()) applyUpdates(waiting);
+      waiting = [];
+    };
     try {
       const ids = tracked.map((e) => e.id);
       const toRefresh: { manga: Awaited<ReturnType<typeof getMangaByIds>>[number]; result: UpdateResult }[] = [];
+
+      // 1. Ask every source about its titles (all sources at the same time).
+      let looked = 0;
+      report(0, ids.length);
       for (let i = 0; i < ids.length; i += 100) {
-        const mangas = await getMangaByIds(ids.slice(i, i + 100));
+        const chunk = ids.slice(i, i + 100);
+        const mangas = await getMangaByIds(chunk, (count) => {
+          looked += count;
+          report(Math.min(looked, ids.length), ids.length);
+        });
+        if (!alive()) return;
         for (const m of mangas) {
-          const e = state.entries[m.id];
+          const e = entries[m.id];
+          if (!e) continue;
           const result: UpdateResult = { id: m.id, meta: toLite(m), latestUploadedChapter: m.latestUploadedChapter };
-          results.push(result);
-          if (!e.syncedAt || (e.latestUploadedChapter ?? null) !== (m.latestUploadedChapter ?? null)) {
+          if (e.cloudFresh || !e.syncedAt || (e.latestUploadedChapter ?? null) !== (m.latestUploadedChapter ?? null)) {
             toRefresh.push({ manga: m, result });
+          } else {
+            waiting.push(result); // nothing changed for this title
           }
         }
       }
-      setProgress({ done: 0, total: toRefresh.length });
-      for (let i = 0; i < toRefresh.length; i++) {
-        const { manga, result } = toRefresh[i];
+      flush();
+
+      // 2. Only the titles that changed (or are new to this phone) get their chapter list fetched. Several at once,
+      //    alternating between sources, so every source stays busy and none is hit many times in a row.
+      report(0, toRefresh.length);
+      let done = 0;
+      const queue = interleaveBy(toRefresh, (x) => splitId(x.manga.id).provider.id);
+      await runPool(queue, REFRESH_PARALLEL, async ({ manga, result }) => {
+        if (!alive()) return;
         try {
-          const chapters = await getChapters(manga, language);
+          const chapters = await withTimeout(getChapters(manga, language), CHAPTERS_TIMEOUT_MS, 'The source did not answer in time.');
           primeChapterCache(manga.id, language, chapters);
           const last = chapters[chapters.length - 1];
           result.totalChapters = chapters.length;
+          result.chapterKeys = chapters.map((c) => c.key);
           result.latestChapterLabel = last ? (last.chapter ? `Ch. ${last.chapter}` : 'Oneshot') : undefined;
           result.latestChapterAt = last?.readableAt;
         } catch {
           // Leave latestUploadedChapter unchanged so it is retried next time.
-          result.latestUploadedChapter = state.entries[manga.id]?.latestUploadedChapter ?? null;
+          result.latestUploadedChapter = entries[manga.id]?.latestUploadedChapter ?? null;
         }
-        setProgress({ done: i + 1, total: toRefresh.length });
-      }
-      applyUpdates(results);
+        if (!alive()) return;
+        waiting.push(result);
+        done += 1;
+        report(done, toRefresh.length);
+        if (waiting.length >= FLUSH_EVERY) flush();
+      });
+      if (!alive()) return;
+      flush();
+      if (tracked.length === 0 || toRefresh.length === 0) applyUpdates([]); // nothing to refresh: still note that a check ran
     } catch (e: any) {
-      if (results.length) applyUpdates(results);
-      setError(e?.message ?? 'Could not check for updates');
+      if (alive()) {
+        flush();
+        setErrorOf({ scope: mine, message: e?.message ?? 'Could not check for updates' });
+      }
     } finally {
-      running.current = false;
-      setChecking(false);
-      setProgress(null);
+      if (running.current === mine) running.current = null;
+      setCheckingScope((current) => (current === mine ? null : current));
+      setProgressOf((current) => (current?.scope === mine ? null : current));
     }
   });
 
@@ -84,10 +149,27 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
   });
 
   // After loading, and when switching between manga and novels: check the library in view (if it is stale).
-  const kind = state.settings.contentKind;
   useEffect(() => {
     if (state.hydrated) maybeAutoCheck();
   }, [kind, state.hydrated, maybeAutoCheck]);
+
+  // A library that just arrived from the account (another profile, a new phone) is checked right away, so its new
+  // chapters show up on the Updates page without waiting for the next scheduled check. Each title is tried once per
+  // profile, so a title whose source is down cannot make this repeat forever.
+  const freshIds = useMemo(
+    () => libraryOfKind(state.entries, kind).filter((e) => e.cloudFresh).map((e) => e.id),
+    [state.entries, kind],
+  );
+  const tried = useRef(new Set<string>());
+  const profileKey = state.syncedUid ?? '';
+  const autoCheck = state.settings.autoUpdateMinutes > 0;
+  useEffect(() => {
+    if (!state.hydrated || checking || !autoCheck) return;
+    const todo = freshIds.filter((id) => !tried.current.has(`${profileKey}|${id}`));
+    if (todo.length === 0) return;
+    for (const id of todo) tried.current.add(`${profileKey}|${id}`);
+    void checkNow();
+  }, [freshIds, checking, state.hydrated, autoCheck, profileKey, checkNow]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => s === 'active' && maybeAutoCheck());

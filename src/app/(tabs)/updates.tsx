@@ -11,7 +11,8 @@ import { useScheme } from '../../store/appearance';
 import { colors, radius, spacing, statusColors, statusLabels, themedStyles } from '../../theme';
 import { timeAgo } from '../../utils/time';
 
-const RECENT_DAYS = 14;
+/** The "Updated in the last 7 days" list shows titles whose newest chapter came out within this many days. */
+const RECENT_DAYS = 7;
 
 export default function UpdatesScreen() {
   useScheme();

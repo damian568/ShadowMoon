@@ -9,7 +9,9 @@
  *    unread" is not undone by the other phone still showing it as read;
  *  - the reading position (last chapter opened) follows `lastReadAt`.
  *
- * Things that belong to one device (chapter counts, "new chapter" badges, last update check) are not synced.
+ * Things that belong to one device ("new chapter" badges, last update check) are not synced. The chapter count is:
+ * it is the record of how many chapters the title had when it was last checked, so a phone that gets the library
+ * from the account (a new phone, or another profile) can still tell when new chapters appear.
  * Times come from each phone's clock, so a badly wrong clock can make an old change look newer.
  *
  * Pure functions only: no network, no React. See src/sync/SyncProvider.tsx for the part that talks to Firestore.
@@ -36,6 +38,8 @@ export interface SyncedEntry {
   lastReadAt: number;
   addedAt: number;
   updatedAt: number;
+  /** How many chapters the title had when last checked (0 = never checked). */
+  chapterCount: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -101,6 +105,7 @@ export function toSynced(e: LibraryEntry): SyncedEntry {
     lastReadAt: e.lastReadAt ?? 0,
     addedAt: e.addedAt,
     updatedAt: e.updatedAt ?? 0,
+    chapterCount: e.totalChapters,
   };
 }
 
@@ -118,7 +123,11 @@ export function entryFromSynced(s: SyncedEntry): LibraryEntry {
     statusAt: s.statusAt,
     readLog: s.readLog,
     readChapters: readKeys(s.readLog),
-    totalChapters: 0,
+    totalChapters: s.chapterCount,
+    // With a saved count the phone knows what the title looked like last time, so new chapters can be told apart.
+    syncedAt: s.chapterCount > 0 ? 1 : undefined,
+    // Not compared with the source yet: the next update check does that, whatever the clock says.
+    cloudFresh: true,
     newChapters: 0,
     lastChapterId: s.lastChapterId ?? undefined,
     lastChapterKey: s.lastChapterKey ?? undefined,
@@ -146,7 +155,7 @@ export function mergeEntry(local: LibraryEntry | undefined, remote: SyncedEntry)
   const remotePositionWins = remote.lastReadAt > (local.lastReadAt ?? 0);
 
   return {
-    ...local, // keeps device-only fields: totalChapters, newChapters, latest*, syncedAt, ...
+    ...local, // keeps device-only fields: newChapters, latest*, ...
     title: local.title || remote.title,
     coverUrl: local.coverUrl || remote.coverUrl,
     type: local.type || remote.type,
@@ -223,6 +232,7 @@ export function parseSynced(data: unknown, fallbackId?: string): SyncedEntry | n
     lastReadAt: asNumber(d.lastReadAt),
     addedAt: asNumber(d.addedAt, Date.now()),
     updatedAt: asNumber(d.updatedAt),
+    chapterCount: Math.max(0, Math.floor(asNumber(d.chapterCount))),
   };
 }
 

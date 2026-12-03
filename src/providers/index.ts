@@ -24,6 +24,7 @@ import { manga18clubProvider } from './manga18club';
 import { manhwa18Provider } from './manhwa18';
 import { arenascanProvider, hentai20Provider, kingofshojoProvider, rokariProvider, thunderscansProvider } from './themesia';
 import { vortexProvider } from './vortex';
+import { withTimeout } from '../utils/async';
 import { kindOfProvider, type Chapter, type ContentKind, type Manga, type MangaStats, type MangaType, type Page, type Provider, type SearchOptions } from './types';
 
 export * from './types';
@@ -184,26 +185,50 @@ export async function getManga(id: string): Promise<Manga> {
   return globalize(provider, await provider.getManga(rawId));
 }
 
-/** Batch lookup across providers (used by the update checker). Missing titles are skipped. */
-export async function getMangaByIds(ids: string[]): Promise<Manga[]> {
+/** A source that does not answer within this long is skipped, so one dead site cannot hold up the update check. */
+const LOOKUP_ONE_TIMEOUT_MS = 20_000;
+const LOOKUP_BATCH_TIMEOUT_MS = 30_000;
+
+/**
+ * Batch lookup across providers (used by the update checker). Missing titles are skipped.
+ * The providers are asked at the same time (each website still gets only a few requests a second), so a slow source
+ * does not make the others wait. `onProgress` is told how many more titles have been dealt with.
+ */
+export async function getMangaByIds(ids: string[], onProgress?: (count: number) => void): Promise<Manga[]> {
   const byProvider = new Map<Provider, string[]>();
   for (const id of ids) {
     const { provider, rawId } = splitId(id);
     byProvider.set(provider, [...(byProvider.get(provider) ?? []), rawId]);
   }
-  const out: Manga[] = [];
-  for (const [p, raws] of byProvider) {
+  const lookups = [...byProvider].map(async ([p, raws]): Promise<Manga[]> => {
     try {
-      const found = p.getMangaByIds
-        ? await p.getMangaByIds(raws)
-        : (await Promise.allSettled(raws.map((r) => p.getManga(r)))).flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
-      out.push(...found.map((m) => globalize(p, m)));
+      let found: Manga[];
+      if (p.getMangaByIds) {
+        try {
+          found = await withTimeout(p.getMangaByIds(raws), LOOKUP_BATCH_TIMEOUT_MS, `${p.name} did not answer in time.`);
+        } finally {
+          onProgress?.(raws.length);
+        }
+      } else {
+        const settled = await Promise.allSettled(
+          raws.map(async (r) => {
+            try {
+              return await withTimeout(p.getManga(r), LOOKUP_ONE_TIMEOUT_MS, `${p.name} did not answer in time.`);
+            } finally {
+              onProgress?.(1);
+            }
+          }),
+        );
+        found = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      }
+      return found.map((m) => globalize(p, m));
     } catch (e) {
       // One provider being down must not stop updates for the others — unless it's the only one.
       if (byProvider.size === 1) throw e;
+      return [];
     }
-  }
-  return out;
+  });
+  return (await Promise.all(lookups)).flat();
 }
 
 export async function getChapters(manga: Pick<Manga, 'id' | 'chapterNumbersResetOnNewVolume'>, language: string): Promise<Chapter[]> {
