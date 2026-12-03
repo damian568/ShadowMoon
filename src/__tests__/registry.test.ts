@@ -211,6 +211,46 @@ describe('getMangaByIds', () => {
     getMangaMock('vortex').mockImplementation(async (id: string) => m(id));
     expect(ids(await getMangaByIds(['a', 'vortex:b']))).toEqual(['vortex:b']);
   });
+
+  it('asks the providers at the same time, not one after the other', async () => {
+    const events: string[] = [];
+    const slow = (name: string) =>
+      jest.fn(async (id: string) => {
+        events.push(`start ${name}`);
+        await new Promise((r) => setTimeout(r, 20));
+        events.push(`end ${name}`);
+        return m(id);
+      });
+    getMangaMock('mangaread').mockImplementation(slow('mangaread'));
+    getMangaMock('vortex').mockImplementation(slow('vortex'));
+    const found = await getMangaByIds(['mangaread:a', 'vortex:b']);
+    expect(ids(found).sort()).toEqual(['mangaread:a', 'vortex:b']);
+    // Both lookups began before either one finished.
+    expect(events.slice(0, 2).sort()).toEqual(['start mangaread', 'start vortex']);
+  });
+
+  it('reports every title as dealt with, also the ones that failed', async () => {
+    getMangaMock('mangaread').mockImplementation(async (id: string) => {
+      if (id === 'gone') throw new Error('404');
+      return m(id);
+    });
+    const counts: number[] = [];
+    await getMangaByIds(['mangaread:here', 'mangaread:gone'], (n) => counts.push(n));
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(2);
+  });
+
+  it('gives up on a source that never answers, and keeps what the others found', async () => {
+    jest.useFakeTimers();
+    try {
+      getMangaMock('mangaread').mockImplementation(() => new Promise(() => {})); // never answers
+      getMangaMock('vortex').mockImplementation(async (id: string) => m(id));
+      const pending = getMangaByIds(['mangaread:a', 'vortex:b']);
+      await jest.advanceTimersByTimeAsync(25_000);
+      expect(ids(await pending)).toEqual(['vortex:b']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
 // --- searching every source at once ------------------------------------------------------

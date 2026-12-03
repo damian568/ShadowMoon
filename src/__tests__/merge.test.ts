@@ -45,6 +45,7 @@ const synced = (over: Partial<SyncedEntry> = {}): SyncedEntry => ({
   lastReadAt: 0,
   addedAt: 100,
   updatedAt: 0,
+  chapterCount: 0,
   ...over,
 });
 
@@ -122,8 +123,25 @@ describe('toSynced / entryFromSynced / parseSynced', () => {
       lastReadAt: 11,
       addedAt: 100,
     });
-    expect(back.totalChapters).toBe(0);
+    // The chapter count travels with the account (it is the baseline for spotting new chapters); badges do not.
+    expect(back.totalChapters).toBe(50);
+    expect(back.syncedAt).toBeTruthy();
     expect(back.newChapters).toBe(0);
+    expect(back.cloudFresh).toBe(true);
+  });
+
+  it('an entry with no saved chapter count comes back without a baseline', () => {
+    const back = entryFromSynced(toSynced(entry({ totalChapters: 0 })));
+    expect(back.totalChapters).toBe(0);
+    expect(back.syncedAt).toBeUndefined();
+    expect(back.cloudFresh).toBe(true);
+  });
+
+  it('parseSynced reads an old document without a chapter count as 0', () => {
+    const { chapterCount: _gone, ...old } = toSynced(entry());
+    expect(parseSynced(old)?.chapterCount).toBe(0);
+    expect(parseSynced({ ...old, chapterCount: 'x' })?.chapterCount).toBe(0);
+    expect(parseSynced({ ...old, chapterCount: -4 })?.chapterCount).toBe(0);
   });
 
   it('parseSynced accepts a good document', () => {
