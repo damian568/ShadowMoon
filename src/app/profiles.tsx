@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Redirect, router } from 'expo-router';
-import React, { useRef, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { Button, Loading } from '../components/ui';
@@ -10,11 +10,11 @@ import { useAuth } from '../store/auth';
 import { useProfiles } from '../store/profiles';
 import { useSwitchProfile } from '../sync/useSwitchProfile';
 import { colors, radius, spacing, themedStyles } from '../theme';
-import { MAIN_PROFILE_ID, MAX_PROFILES, PROFILE_NAME_MAX, validateProfileName, type Profile } from '../utils/profiles';
+import { MAX_PROFILES, PROFILE_NAME_MAX, validateProfileName, type Profile } from '../utils/profiles';
 
 const messageOf = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Something went wrong. Please try again.');
 
-/** Pick the profile to read as, and add, rename or delete profiles. One account holds up to 10, each with its own library and settings. */
+/** Pick the profile to read as, and add a profile. One account holds up to 10, each with its own library and settings. */
 export default function ProfilesScreen() {
   useScheme();
   const auth = useAuth();
@@ -22,12 +22,9 @@ export default function ProfilesScreen() {
   const switchProfile = useSwitchProfile();
 
   const [switching, setSwitching] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
   const [newName, setNewName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const addRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   if (auth.status === 'loading') return <Loading label="Loading your profiles…" />;
   if (auth.status !== 'signedIn' || !auth.user) return <Redirect href="/(tabs)/settings" />;
@@ -61,47 +58,6 @@ export default function ProfilesScreen() {
     }
   };
 
-  const saveRename = async (p: Profile) => {
-    if (busy) return;
-    const problem = validateProfileName(draft, profiles.profiles, p.id);
-    if (problem) return setError(problem);
-    setBusy(true);
-    setError(null);
-    try {
-      await profiles.rename(p.id, draft);
-      setEditingId(null);
-    } catch (e) {
-      setError(messageOf(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const confirmDelete = (p: Profile) => {
-    Alert.alert(
-      `Delete ${p.name}?`,
-      'Its library, reading progress and settings are deleted from your account. This cannot be undone. Your other profiles are not touched.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            setBusy(true);
-            setError(null);
-            try {
-              await profiles.remove(p.id);
-            } catch (e) {
-              setError(messageOf(e));
-            } finally {
-              setBusy(false);
-            }
-          },
-        },
-      ],
-    );
-  };
-
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: 56 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
@@ -113,76 +69,27 @@ export default function ProfilesScreen() {
         <View style={styles.list}>
           {profiles.profiles.map((p, i) => {
             const current = p.id === profiles.activeId;
-            const editing = editingId === p.id;
             return (
               <View key={p.id} style={[styles.row, i > 0 && styles.rowBorder]}>
                 <ProfileAvatar profile={p} ring={current} />
-
-                {editing ? (
-                  <View style={{ flex: 1, gap: spacing.sm }}>
-                    <TextInput
-                      value={draft}
-                      onChangeText={setDraft}
-                      autoFocus
-                      maxLength={PROFILE_NAME_MAX + 5}
-                      placeholder="Profile name"
-                      placeholderTextColor={colors.textDim}
-                      style={styles.input}
-                      returnKeyType="done"
-                      onSubmitEditing={() => saveRename(p)}
-                      editable={!busy}
-                    />
-                    <View style={styles.editActions}>
-                      <Pressable onPress={() => saveRename(p)} disabled={busy} hitSlop={8}>
-                        <Text style={styles.save}>Save</Text>
-                      </Pressable>
-                      <Pressable onPress={() => { setEditingId(null); setError(null); }} hitSlop={8}>
-                        <Text style={styles.cancel}>Cancel</Text>
-                      </Pressable>
+                <Pressable
+                  onPress={() => open(p)}
+                  disabled={current || !!switching || busy}
+                  style={({ pressed }) => [styles.rowMain, pressed && { opacity: 0.7 }]}
+                  accessibilityLabel={current ? `${p.name}, open now` : `Switch to ${p.name}`}
+                >
+                  <Text style={styles.name} numberOfLines={1}>{p.name}</Text>
+                  {current ? (
+                    <View style={styles.badge}>
+                      <Ionicons name="checkmark" size={12} color={colors.success} />
+                      <Text style={styles.badgeText}>Open now</Text>
                     </View>
-                  </View>
-                ) : (
-                  <>
-                    <Pressable
-                      onPress={() => open(p)}
-                      disabled={current || !!switching || busy}
-                      style={({ pressed }) => [styles.rowMain, pressed && { opacity: 0.7 }]}
-                      accessibilityLabel={current ? `${p.name}, open now` : `Switch to ${p.name}`}
-                    >
-                      <Text style={styles.name} numberOfLines={1}>{p.name}</Text>
-                      {current ? (
-                        <View style={styles.badge}>
-                          <Ionicons name="checkmark" size={12} color={colors.success} />
-                          <Text style={styles.badgeText}>Open now</Text>
-                        </View>
-                      ) : switching === p.id ? (
-                        <ActivityIndicator color={colors.accent} />
-                      ) : (
-                        <Text style={styles.switchText}>Switch</Text>
-                      )}
-                    </Pressable>
-                    <Pressable
-                      onPress={() => { setEditingId(p.id); setDraft(p.name); setError(null); }}
-                      disabled={busy || !!switching}
-                      hitSlop={8}
-                      style={styles.iconBtn}
-                      accessibilityLabel={`Rename ${p.name}`}
-                    >
-                      <Ionicons name="pencil-outline" size={18} color={colors.textMuted} />
-                    </Pressable>
-                    {p.id !== MAIN_PROFILE_ID && !current && (
-                      <Pressable
-                        onPress={() => confirmDelete(p)}
-                        disabled={busy || !!switching}
-                        hitSlop={8}
-                        style={styles.iconBtn}
-                        accessibilityLabel={`Delete ${p.name}`}
-                      >
-                        <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                      </Pressable>
-                    )}
-                  </>
-                )}
+                  ) : switching === p.id ? (
+                    <ActivityIndicator color={colors.accent} />
+                  ) : (
+                    <Text style={styles.switchText}>Switch</Text>
+                  )}
+                </Pressable>
               </View>
             );
           })}
@@ -195,7 +102,6 @@ export default function ProfilesScreen() {
           <>
             <View style={styles.addRow}>
               <TextInput
-                ref={addRef}
                 value={newName}
                 onChangeText={(v) => { setNewName(v); if (error) setError(null); }}
                 placeholder="Name of the new profile"
@@ -210,12 +116,11 @@ export default function ProfilesScreen() {
             <Button label="Add profile" icon="person-add-outline" onPress={add} loading={busy} disabled={newName.trim().length === 0} style={{ marginTop: spacing.md }} />
           </>
         ) : (
-          <Text style={styles.hint}>This account has all {MAX_PROFILES} profiles. Delete one to make room for another.</Text>
+          <Text style={styles.hint}>This account has all {MAX_PROFILES} profiles.</Text>
         )}
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
       </ScrollView>
-
     </KeyboardAvoidingView>
   );
 }
@@ -239,10 +144,6 @@ const styles = themedStyles(() => StyleSheet.create({
   badge: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   badgeText: { color: colors.success, fontSize: 12, fontWeight: '700' },
   switchText: { color: colors.accent, fontSize: 13, fontWeight: '700' },
-  iconBtn: { paddingHorizontal: spacing.xs, paddingVertical: spacing.sm },
-  editActions: { flexDirection: 'row', gap: spacing.lg },
-  save: { color: colors.accent, fontSize: 14, fontWeight: '700' },
-  cancel: { color: colors.textMuted, fontSize: 14, fontWeight: '600' },
   input: {
     color: colors.text,
     fontSize: 16,

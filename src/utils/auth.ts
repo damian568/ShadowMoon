@@ -46,6 +46,9 @@ export const NICKNAME_MAX = 24;
 /** Trim a nickname and collapse runs of spaces. */
 export const normalizeNickname = (name: string): string => name.trim().replace(/\s+/g, ' ');
 
+/** Whether the nickname typed differs from the saved one (spaces around and between words do not count). */
+export const isNicknameChanged = (typed: string, saved: string): boolean => normalizeNickname(typed) !== normalizeNickname(saved);
+
 export function validateNickname(name: string): string | undefined {
   const v = normalizeNickname(name);
   const length = [...v].length; // count characters, not UTF-16 units
