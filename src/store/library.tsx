@@ -36,6 +36,8 @@ interface LibraryApi {
   clearNew: (id?: string) => void;
   applyUpdates: (results: UpdateResult[]) => void;
   remove: (id: string) => void;
+  /** Move a library title to the same series on another source (progress and lists go with it). */
+  switchSource: (from: string, to: MangaLite) => void;
   updateSettings: (patch: Partial<Settings>) => void;
   resetLibrary: () => void;
   /** Used by the sync service: tell the store which account is signed in. */
@@ -89,6 +91,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       clearNew: (id) => dispatch({ type: 'clearNew', id }),
       applyUpdates: (results) => dispatch({ type: 'applyUpdates', results, at: Date.now() }),
       remove: (id) => dispatch({ type: 'remove', id }),
+      switchSource: (from, to) => dispatch({ type: 'switchSource', from, to, now: Date.now() }),
       updateSettings: (patch) => dispatch({ type: 'settings', patch }),
       resetLibrary: () => dispatch({ type: 'reset' }),
       adoptAccount: (uid) => dispatch({ type: 'adoptAccount', uid }),

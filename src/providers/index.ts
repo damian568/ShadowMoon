@@ -25,8 +25,9 @@ import { manhwa18Provider } from './manhwa18';
 import { arenascanProvider, hentai20Provider, kingofshojoProvider, rokariProvider, thunderscansProvider } from './themesia';
 import { vortexProvider } from './vortex';
 import { withTimeout } from '../utils/async';
+import { isExactName, isSameTitle } from '../utils/sameTitle';
 import { clearPageCache } from './html';
-import { kindOfProvider, type Chapter, type ContentKind, type Manga, type MangaStats, type MangaType, type Page, type Provider, type SearchOptions } from './types';
+import { kindOfProvider, type Chapter, type ContentKind, type ContentRating, type Manga, type MangaStats, type MangaType, type Page, type Provider, type SearchOptions } from './types';
 
 export * from './types';
 export { clearPageCache };
@@ -180,6 +181,52 @@ export async function searchAll(
   const items = interleave(lists);
   const hasMore = providers.some((p) => kindOfProvider(p) === kind && !done.includes(p.id) && p.languages.some((l) => l.code === opts.language) && (mature || !p.adult));
   return { items, state: { offsets, done }, hasMore };
+}
+
+/** A title found on another source, for "switch source". */
+export interface SourceMatch {
+  providerId: string;
+  providerName: string;
+  iconUrl?: string;
+  /** The title as that source has it (its id already carries the source). */
+  manga: Manga;
+}
+
+/** A source that does not answer within this long is left out of "switch source" for now. */
+const MATCH_TIMEOUT_MS = 30_000;
+
+/**
+ * Look for the same title on the other sources: one search per source (all at the same time), keeping only results
+ * that are really the same series (see src/utils/sameTitle.ts). Only sources that have the title are returned, the
+ * surest match of each source, in the order of the source list. A source that fails or is slow is simply left out.
+ */
+export async function findOnOtherSources(
+  title: { id: string; title: string; altTitle?: string },
+  opts: { language: string; ratings: ContentRating[]; showMature: boolean; kind?: ContentKind },
+): Promise<SourceMatch[]> {
+  const current = splitId(title.id).provider.id;
+  const names = [title.title, title.altTitle];
+  const sources = visibleProviders(opts.showMature, opts.kind ?? kindOfId(title.id)).filter(
+    (p) => p.id !== current && p.languages.some((l) => l.code === opts.language),
+  );
+  const found = await Promise.all(
+    sources.map(async (p): Promise<SourceMatch | null> => {
+      try {
+        const page = await withTimeout(
+          searchManga({ title: title.title, provider: p.id, type: 'all', order: 'relevance', language: opts.language, ratings: opts.ratings, limit: 15, offset: 0 }),
+          MATCH_TIMEOUT_MS,
+          `${p.name} did not answer in time.`,
+        );
+        const same = page.items.filter((m) => isSameTitle(names, [m.title, m.altTitle]));
+        if (same.length === 0) return null;
+        const best = same.find((m) => names.some((n) => n && isExactName(n, m.title))) ?? same[0];
+        return { providerId: p.id, providerName: p.name, iconUrl: p.iconUrl, manga: best };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return found.filter((m): m is SourceMatch => m !== null);
 }
 
 /** True when the source of this title sends very large page images (see `largeImages` in ./types). */

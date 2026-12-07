@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import React, { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { MangaCard } from '../../components/MangaCard';
@@ -37,6 +37,24 @@ export default function LibraryScreen() {
   const cardWidth = Math.floor((width - spacing.lg * 2 - spacing.md * (COLUMNS - 1)) / COLUMNS);
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<Sort>('recent');
+
+  // Select mode: pick titles, then switch them to another source (see src/app/switch-source.tsx).
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const toggle = useCallback((id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+  const stopSelecting = useCallback(() => {
+    setSelecting(false);
+    setSelected(new Set());
+  }, []);
+  // Leaving the tab (for example to the switch screen) ends select mode.
+  useFocusEffect(useCallback(() => stopSelecting, [stopSelecting]));
 
   const counts = useMemo(() => {
     const c: Record<Filter, number> = { all: all.length, favorite: 0, reading: 0, completed: 0, later: 0 };
@@ -99,18 +117,36 @@ export default function LibraryScreen() {
         </ScrollView>
       </View>
 
-      <Pressable onPress={cycleSort} style={styles.sortRow} hitSlop={8}>
-        <Ionicons name="swap-vertical" size={16} color={colors.textMuted} />
-        <Text style={styles.sortText}>{SORTS.find((s) => s.key === sort)?.label}</Text>
-      </Pressable>
+      <View style={styles.toolRow}>
+        <Pressable onPress={cycleSort} style={styles.sortRow} hitSlop={8}>
+          <Ionicons name="swap-vertical" size={16} color={colors.textMuted} />
+          <Text style={styles.sortText}>{SORTS.find((s) => s.key === sort)?.label}</Text>
+        </Pressable>
+        {all.length > 0 && (
+          <Pressable onPress={() => (selecting ? stopSelecting() : setSelecting(true))} style={styles.sortRow} hitSlop={8} accessibilityLabel={selecting ? 'Cancel selecting' : 'Select titles'}>
+            <Ionicons name={selecting ? 'close-circle-outline' : 'checkmark-circle-outline'} size={18} color={colors.accent} />
+            <Text style={[styles.sortText, { color: colors.accent }]}>{selecting ? 'Cancel' : 'Select'}</Text>
+          </Pressable>
+        )}
+      </View>
 
       <FlatList
         data={list}
         keyExtractor={(e) => e.id}
         numColumns={COLUMNS}
-        renderItem={({ item }) => <MangaCard manga={item} width={cardWidth} subtitle={subtitleFor(item)} />}
+        extraData={selected}
+        renderItem={({ item }) => (
+          <MangaCard
+            manga={item}
+            width={cardWidth}
+            subtitle={subtitleFor(item)}
+            selecting={selecting}
+            selected={selected.has(item.id)}
+            onToggle={() => toggle(item.id)}
+          />
+        )}
         columnWrapperStyle={{ gap: spacing.md, paddingHorizontal: spacing.lg }}
-        contentContainerStyle={{ gap: spacing.lg, paddingBottom: spacing.xl, flexGrow: 1 }}
+        contentContainerStyle={{ gap: spacing.lg, paddingBottom: selecting ? 110 : spacing.xl, flexGrow: 1 }}
         ListEmptyComponent={
           <EmptyState
             icon={filter === 'favorite' ? 'heart-outline' : 'library-outline'}
@@ -128,6 +164,17 @@ export default function LibraryScreen() {
           />
         }
       />
+      {selecting && (
+        <View style={styles.selectBar}>
+          <Text style={styles.selectCount}>{selected.size === 0 ? 'Tap titles to pick them' : `${selected.size} selected`}</Text>
+          <Button
+            label="Switch source"
+            icon="swap-horizontal"
+            disabled={selected.size === 0}
+            onPress={() => router.push({ pathname: '/switch-source', params: { ids: JSON.stringify([...selected]) } })}
+          />
+        </View>
+      )}
     </View>
   );
 }
@@ -164,13 +211,26 @@ const styles = themedStyles(() => StyleSheet.create({
   statValue: { color: colors.text, fontSize: 20, fontWeight: '800' },
   statLabel: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
   chips: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
+  toolRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: spacing.lg },
   sortRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: spacing.lg,
+    paddingLeft: spacing.lg,
     paddingBottom: spacing.md,
     alignSelf: 'flex-start',
   },
+  selectBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    padding: spacing.lg,
+    gap: spacing.sm,
+    backgroundColor: colors.bg,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  selectCount: { color: colors.textMuted, fontSize: 13, fontWeight: '600', textAlign: 'center' },
   sortText: { color: colors.textMuted, fontSize: 13, fontWeight: '600' },
 }));

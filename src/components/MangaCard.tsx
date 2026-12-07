@@ -19,7 +19,15 @@ export interface CardManga {
   type: MangaType;
 }
 
-function MangaCardBase({ manga, width, subtitle }: { manga: CardManga; width: number; subtitle?: string }) {
+function MangaCardBase({ manga, width, subtitle, selecting, selected, onToggle }: {
+  manga: CardManga;
+  width: number;
+  subtitle?: string;
+  /** In the Library's select mode: tapping picks the title instead of opening it. */
+  selecting?: boolean;
+  selected?: boolean;
+  onToggle?: () => void;
+}) {
   useScheme();
   const entry = useEntry(manga.id);
   const { percent, read, total } = progressOf(entry);
@@ -30,8 +38,8 @@ function MangaCardBase({ manga, width, subtitle }: { manga: CardManga; width: nu
 
   return (
     <Pressable
-      onPress={() => router.push({ pathname: '/manga/[id]', params: { id: manga.id } })}
-      onLongPress={() => showTitleActions(manga.title)}
+      onPress={() => (selecting ? onToggle?.() : router.push({ pathname: '/manga/[id]', params: { id: manga.id } }))}
+      onLongPress={() => (selecting ? onToggle?.() : showTitleActions(manga.title))}
       style={({ pressed }) => [{ width, opacity: pressed ? 0.8 : 1 }]}
     >
       <View style={[styles.cover, { width, height }]}>
@@ -55,6 +63,14 @@ function MangaCardBase({ manga, width, subtitle }: { manga: CardManga; width: nu
           <View style={styles.newBadge}>
             <Text style={styles.newText}>+{entry.newChapters}</Text>
           </View>
+        )}
+        {selecting && (
+          <>
+            {selected ? <View style={styles.selectedFrame} pointerEvents="none" /> : null}
+            <View style={[styles.check, selected && styles.checkOn]} pointerEvents="none">
+              {selected ? <Ionicons name="checkmark" size={16} color="#fff" /> : null}
+            </View>
+          </>
         )}
         {read > 0 && total > 0 && (
           <View style={styles.progressWrap}>
@@ -108,6 +124,21 @@ const styles = themedStyles(() => StyleSheet.create({
     borderRadius: 8,
   },
   newText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  selectedFrame: { ...StyleSheet.absoluteFill, borderWidth: 3, borderColor: colors.accent, borderRadius: radius.md, backgroundColor: 'rgba(124,92,255,0.18)' },
+  check: {
+    position: 'absolute',
+    left: 6,
+    bottom: 12,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: '#fff',
+    backgroundColor: 'rgba(10,10,20,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkOn: { backgroundColor: colors.accentStrong, borderColor: colors.accentStrong },
   progressWrap: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(10,10,20,0.6)' },
   title: { color: '#EEEBFF', fontSize: 13, fontWeight: '600', marginTop: 6, lineHeight: 17 },
   source: { color: colors.accent, fontSize: 11, fontWeight: '700', marginTop: 2 },

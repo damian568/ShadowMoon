@@ -5,6 +5,7 @@
 import {
   DEFAULT_NOVEL_PROVIDER_ID,
   DEFAULT_PROVIDER_ID,
+  findOnOtherSources,
   getChapterText,
   getChaptersCached,
   getManga,
@@ -476,5 +477,59 @@ describe('content kinds (manga vs light novels)', () => {
 
   it('refuses to read text from a source that has none', async () => {
     await expect(getChapterText('mangaread:x', 'c1')).rejects.toThrow(/no text chapters/);
+  });
+});
+
+// --- switching a title to another source -------------------------------------------------
+
+describe('findOnOtherSources', () => {
+  const opts = { language: 'en', ratings: ['safe', 'suggestive', 'erotica', 'pornographic'] as const, showMature: true, kind: 'manga' as const };
+  const call = (title: string, id = 'hentai20:wireless', altTitle?: string) =>
+    findOnOtherSources({ id, title, altTitle }, { ...opts, ratings: [...opts.ratings] });
+
+  it('returns only the sources that have the same title, never the source it is on', async () => {
+    search('manhwa18').mockImplementation(async (o) => pageOf([m('wireless-onahole', { title: 'Wireless Onahole (Uncensored)' })], 1, o.offset ?? 0));
+    search('hentai20').mockImplementation(async (o) => pageOf([m('wireless', { title: 'Wireless Onahole' })], 1, o.offset ?? 0));
+    search('mangaread').mockImplementation(async (o) => pageOf([m('other', { title: 'Something Completely Different' })], 1, o.offset ?? 0));
+    const found = await call('Wireless Onahole');
+    expect(found.map((x) => x.providerId)).toEqual(['manhwa18']);
+    expect(found[0].manga.id).toBe('manhwa18:wireless-onahole');
+    expect(found[0].providerName).toBe('manhwa18');
+    expect(search('hentai20')).not.toHaveBeenCalled();
+  });
+
+  it('picks the surest match of a source', async () => {
+    search('manhwa18').mockImplementation(async (o) =>
+      pageOf([m('b', { title: 'Wireless Onahole Special Edition Two' }), m('a', { title: 'Wireless Onahole' })], 2, o.offset ?? 0),
+    );
+    const found = await call('Wireless Onahole (Uncensored)');
+    expect(found[0].manga.id).toBe('manhwa18:a');
+  });
+
+  it('also matches on the other name of a title', async () => {
+    search('manhwa18').mockImplementation(async (o) => pageOf([m('x', { title: 'Totally Different Name' })], 1, o.offset ?? 0));
+    expect(await call('Wireless Onahole')).toEqual([]);
+    search('manhwa18').mockImplementation(async (o) => pageOf([m('x', { title: 'Other Name Here', altTitle: 'Wireless Onahole' })], 1, o.offset ?? 0));
+    expect((await call('Wireless Onahole')).map((x) => x.providerId)).toEqual(['manhwa18']);
+  });
+
+  it('leaves out a source that fails, and keeps what the others found', async () => {
+    search('manhwa18').mockRejectedValue(new Error('down'));
+    search('mangaread').mockImplementation(async (o) => pageOf([m('w', { title: 'Wireless Onahole' })], 1, o.offset ?? 0));
+    const found = await call('Wireless Onahole');
+    expect(found.map((x) => x.providerId)).toEqual(['mangaread']);
+  });
+
+  it('does not ask 18+ sources while mature titles are off', async () => {
+    search('manhwa18').mockImplementation(async (o) => pageOf([m('w', { title: 'Wireless Onahole' })], 1, o.offset ?? 0));
+    const found = await findOnOtherSources({ id: 'mangaread:w', title: 'Wireless Onahole' }, { ...opts, ratings: ['safe'], showMature: false });
+    expect(found.find((x) => x.providerId === 'manhwa18')).toBeUndefined();
+    expect(search('manhwa18')).not.toHaveBeenCalled();
+  });
+
+  it('only asks sources of the same kind (manga with manga, novels with novels)', async () => {
+    await call('Wireless Onahole');
+    expect(search('novelbin')).not.toHaveBeenCalled();
+    expect(search('mangaread')).toHaveBeenCalled();
   });
 });

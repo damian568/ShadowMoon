@@ -1,6 +1,6 @@
 import type { Chapter, ContentKind, Manga } from '../providers/types';
 import type { Scheme } from '../theme';
-import { mergeLibrary, readLogOf, type SyncedEntry } from '../sync/merge';
+import { mergeLibrary, mergeLogs, readKeys, readLogOf, type SyncedEntry } from '../sync/merge';
 import { chaptersAfterLastRead } from '../utils/newChapters';
 import { SYNCED_SETTING_KEYS, mergeSettings, stampChanged, type RemoteSettings, type SettingsTimes } from '../sync/settingsSync';
 
@@ -129,6 +129,7 @@ export type Action =
   | { type: 'clearNew'; id?: string }
   | { type: 'applyUpdates'; results: UpdateResult[]; at: number }
   | { type: 'remove'; id: string }
+  | { type: 'switchSource'; from: string; to: MangaLite; now: number }
   | { type: 'settings'; patch: Partial<Settings> }
   | { type: 'adoptAccount'; uid: string }
   | { type: 'mergeRemote'; remote: Record<string, SyncedEntry> }
@@ -316,6 +317,53 @@ export function reducer(state: State, action: Action): State {
         entries: {
           ...state.entries,
           [action.id]: { ...e, favorite: false, favoriteAt: now, ...withStatus(e, null, now), updatedAt: now },
+        },
+      };
+    }
+
+    // A title moves to another source: the same series, found on a different website. What you did with it (favourite,
+    // list, every chapter read) goes with it; the old copy leaves the library. If the title is already in the library
+    // under the new source, the two are combined.
+    case 'switchSource': {
+      const from = state.entries[action.from];
+      if (!from || action.from === action.to.id) return state;
+      const now = action.now;
+      const there = state.entries[action.to.id];
+      const log = mergeLogs(readLogOf(from), there ? readLogOf(there) : {});
+      const favorite = from.favorite || !!there?.favorite;
+      const status = there?.status ?? from.status;
+      const newer = (from.lastReadAt ?? 0) > (there?.lastReadAt ?? 0) ? from : there;
+      const moved: LibraryEntry = {
+        ...(there ?? blankEntry(action.to)),
+        title: action.to.title || (there?.title ?? from.title),
+        coverUrl: action.to.coverUrl || (there?.coverUrl ?? from.coverUrl),
+        type: action.to.type || (there?.type ?? from.type),
+        pubStatus: action.to.pubStatus ?? there?.pubStatus,
+        favorite,
+        favoriteAt: favorite ? now : (there?.favoriteAt ?? from.favoriteAt),
+        status,
+        statusAt: now,
+        readLog: log,
+        readChapters: readKeys(log),
+        // The chapter ids belong to the old source, so only where you were (the chapter number) is kept.
+        lastChapterId: there?.lastChapterId,
+        lastChapterKey: newer?.lastChapterKey,
+        lastChapterLabel: newer?.lastChapterLabel,
+        lastReadAt: newer?.lastReadAt,
+        addedAt: Math.min(from.addedAt, there?.addedAt ?? from.addedAt),
+        updatedAt: now,
+        newChapters: there?.newChapters ?? 0,
+        // A new source has its own chapter list: count it fresh (and let the next check compare it with what you read).
+        totalChapters: there?.totalChapters ?? 0,
+        syncedAt: there?.syncedAt,
+        cloudFresh: there ? there.cloudFresh : true,
+      };
+      return {
+        ...state,
+        entries: {
+          ...state.entries,
+          [action.to.id]: moved,
+          [action.from]: { ...from, favorite: false, favoriteAt: now, ...withStatus(from, null, now), updatedAt: now },
         },
       };
     }
