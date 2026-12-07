@@ -6,6 +6,7 @@ import {
   DEFAULT_NOVEL_PROVIDER_ID,
   DEFAULT_PROVIDER_ID,
   findOnOtherSources,
+  getChapterPages,
   getChapterText,
   getChaptersCached,
   getManga,
@@ -25,6 +26,7 @@ import {
 } from '../providers';
 import type { Manga, Provider } from '../providers/types';
 import { fakeManga, fakeProvider, pageOf, searchOpts } from './helpers';
+import { _resetForeground } from '../utils/foreground';
 
 // jest.mock calls are hoisted above the imports. A mock factory can't use imported values, so it
 // builds its fake with require().
@@ -531,5 +533,62 @@ describe('findOnOtherSources', () => {
     await call('Wireless Onahole');
     expect(search('novelbin')).not.toHaveBeenCalled();
     expect(search('mangaread')).toHaveBeenCalled();
+  });
+});
+
+// --- the update check lets the user go first ----------------------------------------------
+
+describe('the update check and the user loading something', () => {
+  beforeEach(() => _resetForeground());
+  afterEach(() => jest.useRealTimers());
+
+  it('looks titles up only a few at a time, in order', async () => {
+    let open = 0;
+    let peak = 0;
+    getMangaMock('mangaread').mockImplementation(async (id: string) => {
+      open++;
+      peak = Math.max(peak, open);
+      await new Promise((r) => setTimeout(r, 5));
+      open--;
+      return m(id);
+    });
+    const found = await getMangaByIds(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((x) => `mangaread:${x}`));
+    expect(ids(found)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((x) => `mangaread:${x}`));
+    expect(peak).toBeLessThanOrEqual(3);
+  });
+
+  it('holds back while the user is opening something, then carries on', async () => {
+    jest.useFakeTimers();
+    let release!: () => void;
+    (provider('mangaread').getChapterPages as jest.Mock).mockImplementationOnce(
+      () => new Promise<string[]>((resolve) => (release = () => resolve(['p1']))),
+    );
+    getMangaMock('vortex').mockImplementation(async (id: string) => m(id));
+
+    const opening = getChapterPages('mangaread:a', 'ch1', false); // the user opens a chapter
+    const check = getMangaByIds(['vortex:x']); // the update check wants to ask too
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(getMangaMock('vortex')).not.toHaveBeenCalled(); // the user's chapter goes first
+
+    release();
+    await opening;
+    await jest.advanceTimersByTimeAsync(2500);
+    expect(ids(await check)).toEqual(['vortex:x']);
+  });
+
+  it('the title screen and search count as the user too', async () => {
+    jest.useFakeTimers();
+    let finish!: () => void;
+    search('mangaread').mockImplementation(() => new Promise((resolve) => (finish = () => resolve(pageOf([], 0, 0)))));
+    getMangaMock('vortex').mockImplementation(async (id: string) => m(id));
+    const typing = searchManga({ ...searchOpts({ title: 'x' }), provider: 'mangaread' });
+    const check = getMangaByIds(['vortex:x']);
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(getMangaMock('vortex')).not.toHaveBeenCalled();
+    finish();
+    await typing;
+    await jest.advanceTimersByTimeAsync(2500);
+    await check;
+    expect(getMangaMock('vortex')).toHaveBeenCalledTimes(1);
   });
 });

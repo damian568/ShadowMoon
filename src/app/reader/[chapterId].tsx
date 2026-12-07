@@ -32,6 +32,7 @@ import { NovelReader } from '../../components/NovelReader';
 import { Button, ErrorView, Loading } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
 import { chapterKeyToMark } from '../../utils/chapters';
+import { holdForeground } from '../../utils/foreground';
 import { prefetchPages, prefetchPlan } from '../../utils/prefetch';
 import { toLite, useLibrary } from '../../store/library';
 import { colors as appColors, darkColors as colors, radius, spacing } from '../../theme';
@@ -53,6 +54,9 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
   const { language, dataSaver, readerMode } = lib.state.settings;
   const insets = useSafeAreaInsets();
   const [pageToken, setPageToken] = useState(0);
+
+  // While a chapter is open the update check holds back, so it does not take the connection from the pictures.
+  useEffect(() => holdForeground(), []);
 
   // The pictures come first: the page addresses and the title are fetched together, and the reader opens as soon as
   // they are ready. The chapter list (only needed for Prev/Next and the read marker) loads after that, in the

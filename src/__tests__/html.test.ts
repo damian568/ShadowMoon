@@ -1,6 +1,7 @@
 import { parse } from 'node-html-parser';
 
 import { clearPageCache, getHtml, getHtmlText, imgUrl, parseReleaseDate, text } from '../providers/html';
+import { asForeground } from '../utils/foreground';
 import { instantTimers, mockFetch } from './helpers';
 
 afterEach(() => {
@@ -137,6 +138,27 @@ describe('getHtmlText', () => {
     delays.length = 0;
     await Promise.all([getHtmlText('https://other.test/1', 'Other'), getHtmlText('https://another.test/1', 'Another')]);
     expect(delays).toEqual([]); // different websites do not queue behind busy.test
+    jest.restoreAllMocks();
+  });
+
+  it('a request the user is waiting for does not stand behind the background ones', async () => {
+    jest.restoreAllMocks();
+    const delays: number[] = [];
+    jest.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+      delays.push(ms ?? 0);
+      fn();
+      return 0;
+    }) as unknown as typeof setTimeout);
+    jest.spyOn(Date, 'now').mockReturnValue(7_000_000);
+    mockFetch([['.test', '<p>ok</p>']]);
+
+    // The update check has filled the line: the next free place is 1.5 s away.
+    await Promise.all([1, 2, 3].map((n) => getHtmlText(`https://line.test/${n}`, 'Line')));
+    expect(delays).toEqual([500, 1000]);
+
+    delays.length = 0;
+    await asForeground(() => getHtmlText('https://line.test/user', 'Line'));
+    expect(delays).toEqual([500]); // only the gap after the last request, not the whole line
     jest.restoreAllMocks();
   });
 

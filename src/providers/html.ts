@@ -4,6 +4,8 @@
  */
 import { parse, type HTMLElement } from 'node-html-parser';
 
+import { foregroundInFlight } from '../utils/foreground';
+
 const HEADERS = {
   'User-Agent':
     'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
@@ -16,13 +18,20 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // site (for example one that is building a list of all its titles) never makes the others wait in line.
 const MIN_GAP = 500;
 const nextSlot = new Map<string, number>();
+/** When the last request to a website actually went out. */
+const lastSent = new Map<string, number>();
 const originOf = (url: string) => url.match(/^https?:\/\/[^/?#]+/i)?.[0].toLowerCase() ?? '';
 async function throttle(url: string) {
   const site = originOf(url);
   const now = Date.now();
-  const start = Math.max(now, nextSlot.get(site) ?? 0);
-  nextSlot.set(site, start + MIN_GAP);
+  // Requests to one website wait in a line. When the user is waiting for something (see src/utils/foreground.ts), the
+  // request does not stand behind the update check's: it goes out as soon as the gap after the last request allows.
+  const start = foregroundInFlight()
+    ? Math.max(now, (lastSent.get(site) ?? 0) + MIN_GAP)
+    : Math.max(now, nextSlot.get(site) ?? 0);
+  nextSlot.set(site, Math.max(nextSlot.get(site) ?? 0, start + MIN_GAP));
   if (start > now) await sleep(start - now);
+  lastSent.set(site, Math.max(lastSent.get(site) ?? 0, Date.now()));
 }
 
 // A page asked for again within a short while is not downloaded again. A title screen asks for the same page twice (the

@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 
 import { getChapters, getMangaByIds, primeChapterCache, splitId } from '../providers';
 import { interleaveBy, runPool, withTimeout } from '../utils/async';
+import { waitUntilQuiet } from '../utils/foreground';
 import { libraryOfKind, toLite, useLibrary, useStableCallback, type UpdateResult } from './library';
 
 /** Chapter lists fetched at the same time. Each website is still asked politely (see src/providers/html.ts). */
@@ -106,6 +107,8 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
       let done = 0;
       const queue = interleaveBy(toRefresh, (x) => splitId(x.manga.id).provider.id);
       await runPool(queue, REFRESH_PARALLEL, async ({ manga, result }) => {
+        if (!alive()) return;
+        await waitUntilQuiet(); // a chapter the user is opening goes first
         if (!alive()) return;
         try {
           const chapters = await withTimeout(getChapters(manga, language), CHAPTERS_TIMEOUT_MS, 'The source did not answer in time.');
