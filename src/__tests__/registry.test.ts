@@ -5,6 +5,8 @@
 import {
   DEFAULT_NOVEL_PROVIDER_ID,
   DEFAULT_PROVIDER_ID,
+  findOnOtherSources,
+  getChapterPages,
   getChapterText,
   getChaptersCached,
   getManga,
@@ -24,6 +26,7 @@ import {
 } from '../providers';
 import type { Manga, Provider } from '../providers/types';
 import { fakeManga, fakeProvider, pageOf, searchOpts } from './helpers';
+import { _resetForeground } from '../utils/foreground';
 
 // jest.mock calls are hoisted above the imports. A mock factory can't use imported values, so it
 // builds its fake with require().
@@ -476,5 +479,116 @@ describe('content kinds (manga vs light novels)', () => {
 
   it('refuses to read text from a source that has none', async () => {
     await expect(getChapterText('mangaread:x', 'c1')).rejects.toThrow(/no text chapters/);
+  });
+});
+
+// --- switching a title to another source -------------------------------------------------
+
+describe('findOnOtherSources', () => {
+  const opts = { language: 'en', ratings: ['safe', 'suggestive', 'erotica', 'pornographic'] as const, showMature: true, kind: 'manga' as const };
+  const call = (title: string, id = 'hentai20:wireless', altTitle?: string) =>
+    findOnOtherSources({ id, title, altTitle }, { ...opts, ratings: [...opts.ratings] });
+
+  it('returns only the sources that have the same title, never the source it is on', async () => {
+    search('manhwa18').mockImplementation(async (o) => pageOf([m('wireless-onahole', { title: 'Wireless Onahole (Uncensored)' })], 1, o.offset ?? 0));
+    search('hentai20').mockImplementation(async (o) => pageOf([m('wireless', { title: 'Wireless Onahole' })], 1, o.offset ?? 0));
+    search('mangaread').mockImplementation(async (o) => pageOf([m('other', { title: 'Something Completely Different' })], 1, o.offset ?? 0));
+    const found = await call('Wireless Onahole');
+    expect(found.map((x) => x.providerId)).toEqual(['manhwa18']);
+    expect(found[0].manga.id).toBe('manhwa18:wireless-onahole');
+    expect(found[0].providerName).toBe('manhwa18');
+    expect(search('hentai20')).not.toHaveBeenCalled();
+  });
+
+  it('picks the surest match of a source', async () => {
+    search('manhwa18').mockImplementation(async (o) =>
+      pageOf([m('b', { title: 'Wireless Onahole Special Edition Two' }), m('a', { title: 'Wireless Onahole' })], 2, o.offset ?? 0),
+    );
+    const found = await call('Wireless Onahole (Uncensored)');
+    expect(found[0].manga.id).toBe('manhwa18:a');
+  });
+
+  it('also matches on the other name of a title', async () => {
+    search('manhwa18').mockImplementation(async (o) => pageOf([m('x', { title: 'Totally Different Name' })], 1, o.offset ?? 0));
+    expect(await call('Wireless Onahole')).toEqual([]);
+    search('manhwa18').mockImplementation(async (o) => pageOf([m('x', { title: 'Other Name Here', altTitle: 'Wireless Onahole' })], 1, o.offset ?? 0));
+    expect((await call('Wireless Onahole')).map((x) => x.providerId)).toEqual(['manhwa18']);
+  });
+
+  it('leaves out a source that fails, and keeps what the others found', async () => {
+    search('manhwa18').mockRejectedValue(new Error('down'));
+    search('mangaread').mockImplementation(async (o) => pageOf([m('w', { title: 'Wireless Onahole' })], 1, o.offset ?? 0));
+    const found = await call('Wireless Onahole');
+    expect(found.map((x) => x.providerId)).toEqual(['mangaread']);
+  });
+
+  it('does not ask 18+ sources while mature titles are off', async () => {
+    search('manhwa18').mockImplementation(async (o) => pageOf([m('w', { title: 'Wireless Onahole' })], 1, o.offset ?? 0));
+    const found = await findOnOtherSources({ id: 'mangaread:w', title: 'Wireless Onahole' }, { ...opts, ratings: ['safe'], showMature: false });
+    expect(found.find((x) => x.providerId === 'manhwa18')).toBeUndefined();
+    expect(search('manhwa18')).not.toHaveBeenCalled();
+  });
+
+  it('only asks sources of the same kind (manga with manga, novels with novels)', async () => {
+    await call('Wireless Onahole');
+    expect(search('novelbin')).not.toHaveBeenCalled();
+    expect(search('mangaread')).toHaveBeenCalled();
+  });
+});
+
+// --- the update check lets the user go first ----------------------------------------------
+
+describe('the update check and the user loading something', () => {
+  beforeEach(() => _resetForeground());
+  afterEach(() => jest.useRealTimers());
+
+  it('looks titles up only a few at a time, in order', async () => {
+    let open = 0;
+    let peak = 0;
+    getMangaMock('mangaread').mockImplementation(async (id: string) => {
+      open++;
+      peak = Math.max(peak, open);
+      await new Promise((r) => setTimeout(r, 5));
+      open--;
+      return m(id);
+    });
+    const found = await getMangaByIds(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((x) => `mangaread:${x}`));
+    expect(ids(found)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((x) => `mangaread:${x}`));
+    expect(peak).toBeLessThanOrEqual(3);
+  });
+
+  it('holds back while the user is opening something, then carries on', async () => {
+    jest.useFakeTimers();
+    let release!: () => void;
+    (provider('mangaread').getChapterPages as jest.Mock).mockImplementationOnce(
+      () => new Promise<string[]>((resolve) => (release = () => resolve(['p1']))),
+    );
+    getMangaMock('vortex').mockImplementation(async (id: string) => m(id));
+
+    const opening = getChapterPages('mangaread:a', 'ch1', false); // the user opens a chapter
+    const check = getMangaByIds(['vortex:x']); // the update check wants to ask too
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(getMangaMock('vortex')).not.toHaveBeenCalled(); // the user's chapter goes first
+
+    release();
+    await opening;
+    await jest.advanceTimersByTimeAsync(2500);
+    expect(ids(await check)).toEqual(['vortex:x']);
+  });
+
+  it('the title screen and search count as the user too', async () => {
+    jest.useFakeTimers();
+    let finish!: () => void;
+    search('mangaread').mockImplementation(() => new Promise((resolve) => (finish = () => resolve(pageOf([], 0, 0)))));
+    getMangaMock('vortex').mockImplementation(async (id: string) => m(id));
+    const typing = searchManga({ ...searchOpts({ title: 'x' }), provider: 'mangaread' });
+    const check = getMangaByIds(['vortex:x']);
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(getMangaMock('vortex')).not.toHaveBeenCalled();
+    finish();
+    await typing;
+    await jest.advanceTimersByTimeAsync(2500);
+    await check;
+    expect(getMangaMock('vortex')).toHaveBeenCalledTimes(1);
   });
 });

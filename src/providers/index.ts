@@ -24,9 +24,11 @@ import { manga18clubProvider } from './manga18club';
 import { manhwa18Provider } from './manhwa18';
 import { arenascanProvider, hentai20Provider, kingofshojoProvider, rokariProvider, thunderscansProvider } from './themesia';
 import { vortexProvider } from './vortex';
-import { withTimeout } from '../utils/async';
+import { runPool, withTimeout } from '../utils/async';
+import { asForeground, waitUntilQuiet } from '../utils/foreground';
+import { isExactName, isSameTitle } from '../utils/sameTitle';
 import { clearPageCache } from './html';
-import { kindOfProvider, type Chapter, type ContentKind, type Manga, type MangaStats, type MangaType, type Page, type Provider, type SearchOptions } from './types';
+import { kindOfProvider, type Chapter, type ContentKind, type ContentRating, type Manga, type MangaStats, type MangaType, type Page, type Provider, type SearchOptions } from './types';
 
 export * from './types';
 export { clearPageCache };
@@ -82,12 +84,14 @@ const localize = (m: Manga): Manga => ({ ...m, id: splitId(m.id).rawId });
 // Calls used by the app
 // ---------------------------------------------------------------------------
 
-export async function searchManga(opts: SearchOptions & { provider?: string }): Promise<Page<Manga>> {
-  const p = getProvider(opts.provider);
-  const page = await p.search(opts);
-  let items = page.items.map((m) => globalize(p, m));
-  if (opts.type && opts.type !== 'all') items = await keepType(p, items, opts.type);
-  return { ...page, items };
+export function searchManga(opts: SearchOptions & { provider?: string }): Promise<Page<Manga>> {
+  return asForeground(async () => {
+    const p = getProvider(opts.provider);
+    const page = await p.search(opts);
+    let items = page.items.map((m) => globalize(p, m));
+    if (opts.type && opts.type !== 'all') items = await keepType(p, items, opts.type);
+    return { ...page, items };
+  });
 }
 
 // Some sites don't show a title's type in their lists. When a type filter is on, look the real type up once
@@ -182,19 +186,67 @@ export async function searchAll(
   return { items, state: { offsets, done }, hasMore };
 }
 
+/** A title found on another source, for "switch source". */
+export interface SourceMatch {
+  providerId: string;
+  providerName: string;
+  iconUrl?: string;
+  /** The title as that source has it (its id already carries the source). */
+  manga: Manga;
+}
+
+/** A source that does not answer within this long is left out of "switch source" for now. */
+const MATCH_TIMEOUT_MS = 30_000;
+
+/**
+ * Look for the same title on the other sources: one search per source (all at the same time), keeping only results
+ * that are really the same series (see src/utils/sameTitle.ts). Only sources that have the title are returned, the
+ * surest match of each source, in the order of the source list. A source that fails or is slow is simply left out.
+ */
+export async function findOnOtherSources(
+  title: { id: string; title: string; altTitle?: string },
+  opts: { language: string; ratings: ContentRating[]; showMature: boolean; kind?: ContentKind },
+): Promise<SourceMatch[]> {
+  const current = splitId(title.id).provider.id;
+  const names = [title.title, title.altTitle];
+  const sources = visibleProviders(opts.showMature, opts.kind ?? kindOfId(title.id)).filter(
+    (p) => p.id !== current && p.languages.some((l) => l.code === opts.language),
+  );
+  const found = await Promise.all(
+    sources.map(async (p): Promise<SourceMatch | null> => {
+      try {
+        const page = await withTimeout(
+          searchManga({ title: title.title, provider: p.id, type: 'all', order: 'relevance', language: opts.language, ratings: opts.ratings, limit: 15, offset: 0 }),
+          MATCH_TIMEOUT_MS,
+          `${p.name} did not answer in time.`,
+        );
+        const same = page.items.filter((m) => isSameTitle(names, [m.title, m.altTitle]));
+        if (same.length === 0) return null;
+        const best = same.find((m) => names.some((n) => n && isExactName(n, m.title))) ?? same[0];
+        return { providerId: p.id, providerName: p.name, iconUrl: p.iconUrl, manga: best };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return found.filter((m): m is SourceMatch => m !== null);
+}
+
 /** True when the source of this title sends very large page images (see `largeImages` in ./types). */
 export function hasLargeImages(mangaId: string): boolean {
   return splitId(mangaId).provider.largeImages === true;
 }
 
-export async function getManga(id: string): Promise<Manga> {
+export function getManga(id: string): Promise<Manga> {
   const { provider, rawId } = splitId(id);
-  return globalize(provider, await provider.getManga(rawId));
+  return asForeground(async () => globalize(provider, await provider.getManga(rawId)));
 }
 
 /** A source that does not answer within this long is skipped, so one dead site cannot hold up the update check. */
 const LOOKUP_ONE_TIMEOUT_MS = 20_000;
 const LOOKUP_BATCH_TIMEOUT_MS = 30_000;
+/** Titles of one source looked up at the same time by the update check. */
+const LOOKUPS_AT_ONCE = 3;
 
 /**
  * Batch lookup across providers (used by the update checker). Missing titles are skipped.
@@ -217,16 +269,20 @@ export async function getMangaByIds(ids: string[], onProgress?: (count: number) 
           onProgress?.(raws.length);
         }
       } else {
-        const settled = await Promise.allSettled(
-          raws.map(async (r) => {
-            try {
-              return await withTimeout(p.getManga(r), LOOKUP_ONE_TIMEOUT_MS, `${p.name} did not answer in time.`);
-            } finally {
-              onProgress?.(1);
-            }
-          }),
-        );
-        found = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+        // A few titles at a time, and each waits while the user is loading something (see src/utils/foreground.ts):
+        // asking for every title at once used to fill the website's line and make a chapter the user opened wait.
+        const results: (Manga | undefined)[] = new Array(raws.length).fill(undefined);
+        await runPool(raws, LOOKUPS_AT_ONCE, async (r, i) => {
+          await waitUntilQuiet();
+          try {
+            results[i] = await withTimeout(p.getManga(r), LOOKUP_ONE_TIMEOUT_MS, `${p.name} did not answer in time.`);
+          } catch {
+            // this title is skipped
+          } finally {
+            onProgress?.(1);
+          }
+        });
+        found = results.filter((m): m is Manga => !!m);
       }
       return found.map((m) => globalize(p, m));
     } catch (e) {
@@ -244,14 +300,14 @@ export async function getChapters(manga: Pick<Manga, 'id' | 'chapterNumbersReset
 }
 
 export function getChapterPages(mangaId: string, chapterId: string, dataSaver: boolean): Promise<string[]> {
-  return splitId(mangaId).provider.getChapterPages(chapterId, dataSaver);
+  return asForeground(() => splitId(mangaId).provider.getChapterPages(chapterId, dataSaver));
 }
 
 /** The paragraphs of a novel chapter (novel sources only). */
 export async function getChapterText(mangaId: string, chapterId: string): Promise<string[]> {
   const { provider } = splitId(mangaId);
   if (!provider.getChapterText) throw new Error(`${provider.name} has no text chapters.`);
-  return provider.getChapterText(chapterId);
+  return asForeground(() => provider.getChapterText!(chapterId));
 }
 
 export async function getStats(id: string): Promise<MangaStats | null> {
@@ -281,7 +337,7 @@ export async function getChaptersCached(manga: Manga, language: string, force = 
   const key = `${manga.id}:${language}`;
   const hit = chapterCache.get(key);
   if (!force && hit && Date.now() - hit.at < TTL) return hit.value;
-  const value = await getChapters(manga, language);
+  const value = await asForeground(() => getChapters(manga, language)); // the title screen is waiting for this
   chapterCache.set(key, { at: Date.now(), value });
   return value;
 }

@@ -31,6 +31,8 @@ import {
 import { NovelReader } from '../../components/NovelReader';
 import { Button, ErrorView, Loading } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
+import { chapterKeyToMark } from '../../utils/chapters';
+import { holdForeground } from '../../utils/foreground';
 import { prefetchPages, prefetchPlan } from '../../utils/prefetch';
 import { toLite, useLibrary } from '../../store/library';
 import { colors as appColors, darkColors as colors, radius, spacing } from '../../theme';
@@ -40,18 +42,21 @@ type Mode = 'vertical' | 'paged';
 const VIEWABILITY = { itemVisiblePercentThreshold: 10 };
 
 export default function ReaderScreen() {
-  const { chapterId, mangaId } = useLocalSearchParams<{ chapterId: string; mangaId: string }>();
+  const { chapterId, mangaId, chapterKey } = useLocalSearchParams<{ chapterId: string; mangaId: string; chapterKey?: string }>();
   // Fresh reader state for every chapter (page index, read marker, loaded data).
   // Light novels are text, so they get their own reader.
-  if (kindOfId(mangaId) === 'novel') return <NovelReader key={chapterId} chapterId={chapterId} mangaId={mangaId} />;
-  return <Reader key={chapterId} chapterId={chapterId} mangaId={mangaId} />;
+  if (kindOfId(mangaId) === 'novel') return <NovelReader key={chapterId} chapterId={chapterId} mangaId={mangaId} chapterKey={chapterKey} />;
+  return <Reader key={chapterId} chapterId={chapterId} mangaId={mangaId} chapterKey={chapterKey} />;
 }
 
-function Reader({ chapterId, mangaId }: { chapterId: string; mangaId: string }) {
+function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId: string; chapterKey?: string }) {
   const lib = useLibrary();
   const { language, dataSaver, readerMode } = lib.state.settings;
   const insets = useSafeAreaInsets();
   const [pageToken, setPageToken] = useState(0);
+
+  // While a chapter is open the update check holds back, so it does not take the connection from the pictures.
+  useEffect(() => holdForeground(), []);
 
   // The pictures come first: the page addresses and the title are fetched together, and the reader opens as soon as
   // they are ready. The chapter list (only needed for Prev/Next and the read marker) loads after that, in the
@@ -136,12 +141,14 @@ function Reader({ chapterId, mangaId }: { chapterId: string; mangaId: string }) 
   // Mark as read when the last page is reached.
   const markedRead = useRef<string | null>(null);
   const onReachedEnd = useCallback(() => {
-    if (!manga || !chapter || markedRead.current === chapter.id) return;
-    markedRead.current = chapter.id;
+    // The key comes with the link that opened the reader, so this does not wait for the chapter list.
+    const key = chapterKeyToMark(chapterKey, chapter);
+    if (!manga || !key || markedRead.current === chapterId) return;
+    markedRead.current = chapterId;
     const lite = toLite(manga);
     // The store marks the title "Done" automatically once every chapter has been read.
-    lib.setRead(lite, [chapter.key], true);
-  }, [manga, chapter, lib]);
+    lib.setRead(lite, [key], true);
+  }, [manga, chapter, chapterKey, chapterId, lib]);
 
   useEffect(() => {
     if (pages.length > 0 && page >= pages.length - 1) onReachedEnd();
@@ -151,7 +158,7 @@ function Reader({ chapterId, mangaId }: { chapterId: string; mangaId: string }) 
     async (c: Chapter | undefined) => {
       if (!c) return;
       if (isReadable(c)) {
-        router.replace({ pathname: '/reader/[chapterId]', params: { chapterId: c.id, mangaId } });
+        router.replace({ pathname: '/reader/[chapterId]', params: { chapterId: c.id, mangaId, chapterKey: c.key } });
       } else if (c.externalUrl) {
         if (manga) lib.openChapter(toLite(manga), c);
         await WebBrowser.openBrowserAsync(c.externalUrl, { controlsColor: colors.accent });

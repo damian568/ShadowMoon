@@ -1,4 +1,4 @@
-import { keysFromHere } from '../utils/chapters';
+import { chapterKeyToMark, keysFromHere } from '../utils/chapters';
 
 const chapters = (...keys: string[]) => keys.map((key) => ({ key }));
 
@@ -27,5 +27,22 @@ describe('keysFromHere (ticking a chapter also ticks the ones below it)', () => 
   it('falls back to just the tapped chapter when it is not in the list', () => {
     expect(keysFromHere(chapters('2', '1'), '9')).toEqual(['9']);
     expect(keysFromHere([], '1')).toEqual(['1']);
+  });
+});
+
+describe('chapterKeyToMark', () => {
+  it('uses the key the reader was opened with, without waiting for the chapter list', () => {
+    expect(chapterKeyToMark('12', undefined)).toBe('12');
+  });
+  it('still works when the chapter list does not contain this chapter', () => {
+    expect(chapterKeyToMark('12', undefined)).toBe('12');
+    expect(chapterKeyToMark('12', { key: '13' })).toBe('12'); // the key that was passed wins
+  });
+  it('falls back to the chapter from the list for a link without a key', () => {
+    expect(chapterKeyToMark(undefined, { key: '7' })).toBe('7');
+    expect(chapterKeyToMark('', { key: '7' })).toBe('7');
+  });
+  it('is nothing only when neither is known', () => {
+    expect(chapterKeyToMark(undefined, undefined)).toBeUndefined();
   });
 });

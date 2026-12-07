@@ -75,7 +75,7 @@ export function readLogOf(e: Pick<LibraryEntry, 'readChapters' | 'readLog' | 'la
 export const readKeys = (log: Record<string, number>): string[] => Object.keys(log).filter((k) => log[k] > 0);
 
 /** Per chapter, keep whichever side's change is newer. On an exact tie, keep `a`. */
-function mergeLogs(a: Record<string, number>, b: Record<string, number>): Record<string, number> {
+export function mergeLogs(a: Record<string, number>, b: Record<string, number>): Record<string, number> {
   const out: Record<string, number> = { ...a };
   for (const [key, value] of Object.entries(b)) {
     if (!(key in out) || Math.abs(value) > Math.abs(out[key])) out[key] = value;

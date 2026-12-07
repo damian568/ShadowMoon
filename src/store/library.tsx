@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
 
 import { kindOfId, usableProviderId } from '../providers';
@@ -36,6 +37,8 @@ interface LibraryApi {
   clearNew: (id?: string) => void;
   applyUpdates: (results: UpdateResult[]) => void;
   remove: (id: string) => void;
+  /** Move a library title to the same series on another source (progress and lists go with it). */
+  switchSource: (from: string, to: MangaLite) => void;
   updateSettings: (patch: Partial<Settings>) => void;
   resetLibrary: () => void;
   /** Used by the sync service: tell the store which account is signed in. */
@@ -69,14 +72,30 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
 
   // Persist (debounced) after every change once loaded.
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latest = useRef(state);
   useEffect(() => {
+    latest.current = state;
     if (!state.hydrated) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
+      saveTimer.current = null;
       const { hydrated, ...data } = state;
       AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
     }, 400);
   }, [state]);
+
+  // Leaving the app saves at once. A chapter finished a moment before closing the app (or the phone killing it) would
+  // otherwise be lost, because the save above waits a little to batch changes.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active' || !latest.current.hydrated || !saveTimer.current) return;
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+      const { hydrated, ...data } = latest.current;
+      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
+    });
+    return () => subscription.remove();
+  }, []);
 
   const api = useMemo<LibraryApi>(
     () => ({
@@ -89,6 +108,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       clearNew: (id) => dispatch({ type: 'clearNew', id }),
       applyUpdates: (results) => dispatch({ type: 'applyUpdates', results, at: Date.now() }),
       remove: (id) => dispatch({ type: 'remove', id }),
+      switchSource: (from, to) => dispatch({ type: 'switchSource', from, to, now: Date.now() }),
       updateSettings: (patch) => dispatch({ type: 'settings', patch }),
       resetLibrary: () => dispatch({ type: 'reset' }),
       adoptAccount: (uid) => dispatch({ type: 'adoptAccount', uid }),

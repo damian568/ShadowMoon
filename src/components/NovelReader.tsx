@@ -26,12 +26,13 @@ import { NOVEL_FONT_SIZES, toLite, useLibrary } from '../store/library';
 import { useScheme } from '../store/appearance';
 import { useAuth } from '../store/auth';
 import { colors, radius, spacing, themedStyles } from '../theme';
+import { chapterKeyToMark } from '../utils/chapters';
 import { Button, ErrorView, Loading } from './ui';
 
 /** Within this many pixels of the bottom counts as "reached the end". */
 const END_SLACK = 120;
 
-export function NovelReader({ chapterId, mangaId }: { chapterId: string; mangaId: string }) {
+export function NovelReader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId: string; chapterKey?: string }) {
   const lib = useLibrary();
   const { language, novelFontSize } = lib.state.settings;
   const scheme = useScheme();
@@ -78,10 +79,11 @@ export function NovelReader({ chapterId, mangaId }: { chapterId: string; mangaId
   // Mark as read once the end of the text has been reached.
   const markedRead = useRef<string | null>(null);
   const onReachedEnd = useCallback(() => {
-    if (!manga || !chapter || markedRead.current === chapter.id) return;
-    markedRead.current = chapter.id;
-    lib.setRead(toLite(manga), [chapter.key], true);
-  }, [manga, chapter, lib]);
+    const key = chapterKeyToMark(chapterKey, chapter);
+    if (!manga || !key || markedRead.current === chapterId) return;
+    markedRead.current = chapterId;
+    lib.setRead(toLite(manga), [key], true);
+  }, [manga, chapter, chapterKey, chapterId, lib]);
 
   const layoutHeight = useRef(0);
   const contentHeight = useRef(0);
@@ -113,7 +115,7 @@ export function NovelReader({ chapterId, mangaId }: { chapterId: string; mangaId
     async (c: Chapter | undefined) => {
       if (!c) return;
       if (isReadable(c)) {
-        router.replace({ pathname: '/reader/[chapterId]', params: { chapterId: c.id, mangaId } });
+        router.replace({ pathname: '/reader/[chapterId]', params: { chapterId: c.id, mangaId, chapterKey: c.key } });
       } else if (c.externalUrl) {
         if (manga) lib.openChapter(toLite(manga), c);
         await WebBrowser.openBrowserAsync(c.externalUrl, { controlsColor: colors.accent });

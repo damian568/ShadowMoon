@@ -108,7 +108,7 @@ export default function MangaScreen() {
       if (!lite) return;
       lib.openChapter(lite, c);
       if (isReadable(c)) {
-        router.push({ pathname: '/reader/[chapterId]', params: { chapterId: c.id, mangaId: id } });
+        router.push({ pathname: '/reader/[chapterId]', params: { chapterId: c.id, mangaId: id, chapterKey: c.key } });
       } else if (c.externalUrl) {
         await WebBrowser.openBrowserAsync(c.externalUrl, { controlsColor: colors.accent });
       }
