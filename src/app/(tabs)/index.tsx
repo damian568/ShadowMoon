@@ -162,7 +162,10 @@ function ContinueCard({ entry }: { entry: LibraryEntry }) {
     <Pressable
       style={({ pressed }) => [styles.continueCard, pressed && { opacity: 0.8 }]}
       onPress={() =>
-        router.push({ pathname: '/reader/[chapterId]', params: { chapterId: entry.lastChapterId!, mangaId: entry.id } })
+        router.push({
+          pathname: '/reader/[chapterId]',
+          params: { chapterId: entry.lastChapterId!, mangaId: entry.id, chapterKey: entry.lastChapterKey },
+        })
       }
       onLongPress={() => router.push({ pathname: '/manga/[id]', params: { id: entry.id } })}
     >
