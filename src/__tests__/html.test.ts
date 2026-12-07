@@ -1,6 +1,6 @@
 import { parse } from 'node-html-parser';
 
-import { getHtml, getHtmlText, imgUrl, parseReleaseDate, text } from '../providers/html';
+import { clearPageCache, getHtml, getHtmlText, imgUrl, parseReleaseDate, text } from '../providers/html';
 import { instantTimers, mockFetch } from './helpers';
 
 afterEach(() => {
@@ -144,5 +144,78 @@ describe('getHtmlText', () => {
     mockFetch([['site.test', '<h1 id="t">Title</h1>']]);
     const doc = await getHtml('https://site.test/', 'Site');
     expect(text(doc.querySelector('#t'))).toBe('Title');
+  });
+});
+
+describe('saved pages (a page asked for again soon is not downloaded again)', () => {
+  beforeEach(() => {
+    instantTimers();
+    jest.spyOn(Date, 'now').mockReturnValue(10_000_000);
+  });
+
+  it('asking for the same page twice makes one request (title details, then chapter list)', async () => {
+    const f = mockFetch([['site.test', '<p>title</p>']]);
+    const first = await getHtmlText('https://site.test/manga/a', 'Site');
+    const second = await getHtmlText('https://site.test/manga/a', 'Site');
+    expect(second).toBe(first);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('two asks at the same moment share one request', async () => {
+    const f = mockFetch([['site.test', '<p>title</p>']]);
+    await Promise.all([getHtmlText('https://site.test/manga/a', 'Site'), getHtmlText('https://site.test/manga/a', 'Site')]);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('other pages are separate', async () => {
+    const f = mockFetch([['site.test', '<p>x</p>']]);
+    await getHtmlText('https://site.test/manga/a', 'Site');
+    await getHtmlText('https://site.test/manga/b', 'Site');
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('a saved page is only kept for 30 seconds', async () => {
+    const f = mockFetch([['site.test', '<p>x</p>']]);
+    await getHtmlText('https://site.test/manga/a', 'Site');
+    (Date.now as jest.Mock).mockReturnValue(10_000_000 + 29_000);
+    await getHtmlText('https://site.test/manga/a', 'Site');
+    expect(f).toHaveBeenCalledTimes(1);
+    (Date.now as jest.Mock).mockReturnValue(10_000_000 + 31_000);
+    await getHtmlText('https://site.test/manga/a', 'Site');
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failed request is never kept: the next ask tries the website again', async () => {
+    let answer: { status: number; body?: string } = { status: 404 };
+    const f = mockFetch([['site.test', () => answer]]);
+    await expect(getHtmlText('https://site.test/manga/a', 'Site')).rejects.toThrow('Not found');
+    answer = { status: 200, body: '<p>back</p>' };
+    await expect(getHtmlText('https://site.test/manga/a', 'Site')).resolves.toContain('back');
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('a form submission (a search) is never saved', async () => {
+    const f = mockFetch([['site.test', '<p>x</p>']]);
+    await getHtmlText('https://site.test/search', 'Site', 0, { q: 'a' });
+    await getHtmlText('https://site.test/search', 'Site', 0, { q: 'a' });
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('clearPageCache makes the next ask go to the website (a manual refresh)', async () => {
+    const f = mockFetch([['site.test', '<p>x</p>']]);
+    await getHtmlText('https://site.test/manga/a', 'Site');
+    clearPageCache();
+    await getHtmlText('https://site.test/manga/a', 'Site');
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps at most 40 pages, dropping the oldest', async () => {
+    const f = mockFetch([['site.test', '<p>x</p>']]);
+    for (let i = 0; i < 41; i++) await getHtmlText(`https://site.test/p/${i}`, 'Site');
+    expect(f).toHaveBeenCalledTimes(41);
+    await getHtmlText('https://site.test/p/40', 'Site'); // newest: still saved
+    expect(f).toHaveBeenCalledTimes(41);
+    await getHtmlText('https://site.test/p/0', 'Site'); // oldest: gone
+    expect(f).toHaveBeenCalledTimes(42);
   });
 });

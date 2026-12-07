@@ -2,6 +2,7 @@
  * Shared helpers for the unit tests. Nothing here touches the network:
  * `fetch` is replaced by `mockFetch`, and the providers' polite request throttling is made instant.
  */
+import { clearPageCache } from '../providers/html';
 import type { Manga, Page, Provider, SearchOptions } from '../providers/types';
 
 /** Make `setTimeout` fire immediately, so the providers' throttling and retry delays don't slow tests down. */
@@ -20,6 +21,7 @@ type Reply = string | { status: number; body?: string };
  * returning either. Unmatched URLs get a 404, so a test notices an unexpected request.
  */
 export function mockFetch(routes: [string | RegExp, Reply | (() => Reply)][]) {
+  clearPageCache(); // pages saved by an earlier test must not answer this one
   const fn = jest.fn(async (url: string) => {
     const hit = routes.find(([m]) => (typeof m === 'string' ? url.includes(m) : m.test(url)));
     const raw = hit ? (typeof hit[1] === 'function' ? hit[1]() : hit[1]) : { status: 404, body: `no route for ${url}` };

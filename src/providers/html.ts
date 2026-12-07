@@ -25,10 +25,36 @@ async function throttle(url: string) {
   if (start > now) await sleep(start - now);
 }
 
+// A page asked for again within a short while is not downloaded again. A title screen asks for the same page twice (the
+// details, then the chapter list), and that second download used to wait its turn behind the first for nothing.
+// Pages being downloaded are shared too, so two asks at the same moment make one request. Failures are never kept.
+const PAGE_TTL_MS = 30 * 1000;
+const PAGE_CACHE_MAX = 40;
+const pageCache = new Map<string, { at: number; text: Promise<string> }>();
+
+/** Forget the saved pages (a manual refresh must see what the website has now). */
+export function clearPageCache() {
+  pageCache.clear();
+}
+
 /**
  * Fetch a page as text. Pass `form` to submit a plain HTML form (POST, as a browser does for a site's search box).
+ * Ordinary page requests are kept for a short while (see above); form submissions never are.
  */
 export async function getHtmlText(url: string, siteName: string, attempt = 0, form?: Record<string, string>): Promise<string> {
+  if (form || attempt > 0) return loadHtmlText(url, siteName, attempt, form);
+  const hit = pageCache.get(url);
+  if (hit && Date.now() - hit.at < PAGE_TTL_MS) return hit.text;
+  const entry = { at: Date.now(), text: loadHtmlText(url, siteName, 0) };
+  pageCache.set(url, entry);
+  if (pageCache.size > PAGE_CACHE_MAX) pageCache.delete(pageCache.keys().next().value as string);
+  entry.text.catch(() => {
+    if (pageCache.get(url) === entry) pageCache.delete(url); // a failed request is tried again next time
+  });
+  return entry.text;
+}
+
+async function loadHtmlText(url: string, siteName: string, attempt: number, form?: Record<string, string>): Promise<string> {
   await throttle(url);
   let res: Response;
   try {
@@ -47,7 +73,7 @@ export async function getHtmlText(url: string, siteName: string, attempt = 0, fo
   }
   if ((res.status === 429 || res.status >= 500) && attempt < 2) {
     await sleep(1500 * (attempt + 1));
-    return getHtmlText(url, siteName, attempt + 1, form);
+    return loadHtmlText(url, siteName, attempt + 1, form);
   }
   if (res.status === 404) throw new Error(`Not found on ${siteName}.`);
   if (res.status === 403 || res.status === 503) {
