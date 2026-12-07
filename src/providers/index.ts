@@ -25,9 +25,11 @@ import { manhwa18Provider } from './manhwa18';
 import { arenascanProvider, hentai20Provider, kingofshojoProvider, rokariProvider, thunderscansProvider } from './themesia';
 import { vortexProvider } from './vortex';
 import { withTimeout } from '../utils/async';
+import { clearPageCache } from './html';
 import { kindOfProvider, type Chapter, type ContentKind, type Manga, type MangaStats, type MangaType, type Page, type Provider, type SearchOptions } from './types';
 
 export * from './types';
+export { clearPageCache };
 
 export const DEFAULT_PROVIDER_ID = mangadexProvider.id;
 export const DEFAULT_NOVEL_PROVIDER_ID = rinkoNovelsProvider.id;
@@ -266,6 +268,7 @@ const mangaCache = new Map<string, { at: number; value: Manga }>();
 const chapterCache = new Map<string, { at: number; value: Chapter[] }>();
 
 export async function getMangaCached(id: string, force = false): Promise<Manga> {
+  if (force) clearPageCache(); // a manual refresh must see what the website has now
   const hit = mangaCache.get(id);
   if (!force && hit && Date.now() - hit.at < TTL) return hit.value;
   const value = await getManga(id);
@@ -274,6 +277,7 @@ export async function getMangaCached(id: string, force = false): Promise<Manga> 
 }
 
 export async function getChaptersCached(manga: Manga, language: string, force = false): Promise<Chapter[]> {
+  if (force) clearPageCache();
   const key = `${manga.id}:${language}`;
   const hit = chapterCache.get(key);
   if (!force && hit && Date.now() - hit.at < TTL) return hit.value;

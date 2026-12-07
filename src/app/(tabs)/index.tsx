@@ -5,7 +5,7 @@ import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { getProvider, searchManga, type Manga, type MangaType, type SortOrder } from '../../providers';
+import { clearPageCache, getProvider, searchManga, type Manga, type MangaType, type SortOrder } from '../../providers';
 import { MangaCard } from '../../components/MangaCard';
 import { ProgressBar, SectionHeader } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
@@ -51,7 +51,14 @@ export default function DiscoverScreen() {
       style={{ flex: 1, backgroundColor: colors.bg }}
       contentContainerStyle={{ paddingTop: insets.top + spacing.md, paddingBottom: spacing.xl }}
       refreshControl={
-        <RefreshControl refreshing={false} onRefresh={() => setRefreshKey((k) => k + 1)} tintColor={colors.accent} />
+        <RefreshControl
+          refreshing={false}
+          onRefresh={() => {
+            clearPageCache(); // pulling down must show what the websites have now
+            setRefreshKey((k) => k + 1);
+          }}
+          tintColor={colors.accent}
+        />
       }
     >
       <View style={styles.hero}>

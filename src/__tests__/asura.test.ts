@@ -1,4 +1,5 @@
 import { asuraProvider as p } from '../providers/asura';
+import { clearPageCache } from '../providers/html';
 import { fakeManga, astroIsland, instantTimers, mockFetch, searchOpts } from './helpers';
 
 const BASE = 'https://asurascans.com';
@@ -61,6 +62,7 @@ describe('search', () => {
   it('browses by sort order, defaulting to the latest updates', async () => {
     const f = mockFetch([['/browse', browsePage([])]]);
     for (const order of ['followedCount', 'rating', 'latestUploadedChapter', undefined] as const) {
+      clearPageCache(); // the last two ask for the same page; each one is meant to reach the website here
       await p.search(searchOpts({ order }));
     }
     expect(f.mock.calls.map((c) => c[0])).toEqual([
