@@ -1,12 +1,14 @@
 import { Image } from 'expo-image';
 
-import { _resetPrefetch, PREFETCH_AHEAD, prefetchPages } from '../utils/prefetch';
+import { LARGE_IMAGES, NORMAL_IMAGES, PREFETCH_AHEAD, PREFETCH_PARALLEL, _resetPrefetch, prefetchPages, prefetchPlan } from '../utils/prefetch';
 
 jest.mock('expo-image', () => ({ Image: { prefetch: jest.fn() } }));
 const prefetch = Image.prefetch as unknown as jest.Mock;
 
-const pages = Array.from({ length: 10 }, (_, i) => `https://cdn.test/${i}.jpg`);
+const pages = Array.from({ length: 12 }, (_, i) => `https://cdn.test/${i}.jpg`);
 const settle = () => new Promise<void>((r) => setImmediate(() => r()));
+/** The addresses asked for so far, in order. */
+const asked = () => prefetch.mock.calls.map((c) => (c[0] as string[])[0]);
 
 beforeEach(() => {
   _resetPrefetch();
@@ -14,31 +16,38 @@ beforeEach(() => {
 });
 
 describe('prefetchPages', () => {
-  it('downloads the next pages to the disk cache, and only that many', () => {
+  it('downloads the next pages to the disk cache, and only that many', async () => {
     prefetchPages(pages, 3);
-    expect(prefetch).toHaveBeenCalledTimes(1);
-    expect(prefetch).toHaveBeenCalledWith(pages.slice(3, 3 + PREFETCH_AHEAD), 'disk');
+    await settle();
+    expect(asked()).toEqual(pages.slice(3, 3 + PREFETCH_AHEAD));
+    expect(prefetch).toHaveBeenCalledWith([pages[3]], 'disk');
   });
 
-  it('does not ask for the same page twice when the reader moves one page at a time', () => {
+  it('does not ask for the same page twice when the reader moves one page at a time', async () => {
     prefetchPages(pages, 1); // pages 1-4
+    await settle();
     prefetchPages(pages, 2); // only page 5 is new
-    expect(prefetch).toHaveBeenLastCalledWith([pages[5]], 'disk');
+    await settle();
+    expect(asked()).toEqual([pages[1], pages[2], pages[3], pages[4], pages[5]]);
     prefetchPages(pages, 2); // nothing new
+    await settle();
+    expect(prefetch).toHaveBeenCalledTimes(5);
+  });
+
+  it('stops at the end of the chapter and ignores a start past it', async () => {
+    prefetchPages(pages, 10);
+    await settle();
+    expect(asked()).toEqual([pages[10], pages[11]]);
+    prefetchPages(pages, 50);
+    prefetchPages([], 0);
+    await settle();
     expect(prefetch).toHaveBeenCalledTimes(2);
   });
 
-  it('stops at the end of the chapter and ignores a start past it', () => {
-    prefetchPages(pages, 8);
-    expect(prefetch).toHaveBeenCalledWith([pages[8], pages[9]], 'disk');
-    prefetchPages(pages, 50);
-    prefetchPages([], 0);
-    expect(prefetch).toHaveBeenCalledTimes(1);
-  });
-
-  it('takes a custom count (the first pages of the next chapter)', () => {
+  it('takes a custom count (the first pages of the next chapter)', async () => {
     prefetchPages(pages, 0, 3);
-    expect(prefetch).toHaveBeenCalledWith(pages.slice(0, 3), 'disk');
+    await settle();
+    expect(asked()).toEqual(pages.slice(0, 3));
   });
 
   it('forgets pages that failed to download, so a later call tries them again', async () => {
@@ -46,7 +55,9 @@ describe('prefetchPages', () => {
     prefetchPages(pages, 0, 2);
     await settle();
     prefetchPages(pages, 0, 2);
-    expect(prefetch).toHaveBeenCalledTimes(2);
+    await settle();
+    expect(prefetch).toHaveBeenCalledTimes(3); // 2 first time, then only the failed one
+    expect(asked()[2]).toBe(pages[0]);
   });
 
   it('also forgets pages when the download throws, and never lets the error escape', async () => {
@@ -54,6 +65,103 @@ describe('prefetchPages', () => {
     expect(() => prefetchPages(pages, 0, 2)).not.toThrow();
     await settle();
     prefetchPages(pages, 0, 2);
-    expect(prefetch).toHaveBeenCalledTimes(2);
+    await settle();
+    expect(prefetch).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('how many pages download at the same time', () => {
+  /** A download that stays open until it is finished by hand. */
+  function holdDownloads() {
+    const finish: (() => void)[] = [];
+    let open = 0;
+    let peak = 0;
+    prefetch.mockReset().mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          open++;
+          peak = Math.max(peak, open);
+          finish.push(() => {
+            open--;
+            resolve(true);
+          });
+        }),
+    );
+    return { finish, peak: () => peak };
+  }
+
+  it('never more than the limit, and the next page starts as soon as one finishes', async () => {
+    const held = holdDownloads();
+    prefetchPages(pages, 0, 6, 2);
+    await settle();
+    expect(prefetch).toHaveBeenCalledTimes(2); // pages 0 and 1 only
+    held.finish.shift()!();
+    await settle();
+    expect(prefetch).toHaveBeenCalledTimes(3); // page 2 started when page 0 ended
+    while (held.finish.length) {
+      held.finish.shift()!();
+      await settle();
+    }
+    expect(asked()).toEqual(pages.slice(0, 6));
+    expect(held.peak()).toBe(2);
+  });
+
+  it('downloads the nearest page first', async () => {
+    holdDownloads();
+    prefetchPages(pages, 4, 3, 1);
+    await settle();
+    expect(asked()).toEqual([pages[4]]);
+  });
+
+  it('drops waiting pages the reader has jumped past, instead of downloading them', async () => {
+    const held = holdDownloads();
+    prefetchPages(pages, 0, 5, 1); // page 0 downloading, 1-4 waiting
+    await settle();
+    prefetchPages(pages, 8, 3, 1); // the reader jumped to the end: 8-10 wanted, 1-4 no longer
+    await settle();
+    while (held.finish.length) {
+      held.finish.shift()!();
+      await settle();
+    }
+    expect(asked()).toEqual([pages[0], pages[8], pages[9], pages[10]]);
+  });
+
+  it('a dropped page is asked for again if the reader comes back to it', async () => {
+    const held = holdDownloads();
+    prefetchPages(pages, 0, 3, 1);
+    await settle();
+    prefetchPages(pages, 8, 1, 1); // pages 1-2 dropped
+    prefetchPages(pages, 1, 2, 1); // back again
+    await settle();
+    while (held.finish.length) {
+      held.finish.shift()!();
+      await settle();
+    }
+    expect(asked()).toContain(pages[1]);
+    expect(asked()).toContain(pages[2]);
+  });
+
+  it('pages of another chapter waiting in line are not dropped', async () => {
+    const held = holdDownloads();
+    const other = Array.from({ length: 5 }, (_, i) => `https://cdn.test/next/${i}.jpg`);
+    prefetchPages(pages, 0, 2, 1); // page 0 downloading, page 1 waiting
+    await settle();
+    prefetchPages(other, 0, 2, 1); // the next chapter queues behind
+    prefetchPages(pages, 5, 1, 1); // reader jumps in the current chapter
+    await settle();
+    while (held.finish.length) {
+      held.finish.shift()!();
+      await settle();
+    }
+    expect(asked()).toEqual([pages[0], other[0], other[1], pages[5]]);
+  });
+});
+
+describe('sources with very large pages', () => {
+  it('download fewer at a time and look further ahead', () => {
+    expect(prefetchPlan(true)).toBe(LARGE_IMAGES);
+    expect(prefetchPlan(false)).toBe(NORMAL_IMAGES);
+    expect(LARGE_IMAGES.parallel).toBeLessThan(PREFETCH_PARALLEL);
+    expect(LARGE_IMAGES.ahead).toBeGreaterThan(PREFETCH_AHEAD);
   });
 });

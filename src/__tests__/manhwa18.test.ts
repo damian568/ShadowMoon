@@ -209,4 +209,8 @@ describe('metadata', () => {
     expect(p.iconUrl).toContain('manhwa18.net');
     expect(p.description).toMatch(/18\+/);
   });
+
+  it('is marked as sending very large page images, so the reader loads its pages gently', () => {
+    expect(p.largeImages).toBe(true);
+  });
 });
