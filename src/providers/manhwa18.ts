@@ -241,6 +241,7 @@ export const manhwa18Provider: Provider = {
   types: ['manga', 'manhwa', 'manhua'],
   sorts: ['relevance', 'latestUploadedChapter'],
   adult: true,
+  largeImages: true, // pages are full-size JPEGs of 3-5 MB each
   search,
   getManga,
   getChapters,

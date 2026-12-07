@@ -94,6 +94,11 @@ export interface Provider {
   kind?: ContentKind;
   /** An 18+ source: hidden everywhere (lists, search, Discover) unless "Show mature titles" is on. */
   adult?: boolean;
+  /**
+   * Each page is a very large file (several MB). The reader then downloads fewer pages at the same time, nearest
+   * first, and looks further ahead (see src/utils/prefetch.ts), so the page being read is not slowed down by the rest.
+   */
+  largeImages?: boolean;
 
   search(opts: SearchOptions): Promise<Page<Manga>>;
   getManga(id: string): Promise<Manga>;

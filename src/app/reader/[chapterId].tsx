@@ -23,6 +23,7 @@ import {
   getChapterPages,
   getChaptersCached,
   getMangaCached,
+  hasLargeImages,
   isReadable,
   kindOfId,
   type Chapter,
@@ -30,7 +31,7 @@ import {
 import { NovelReader } from '../../components/NovelReader';
 import { Button, ErrorView, Loading } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
-import { PREFETCH_AHEAD, prefetchPages } from '../../utils/prefetch';
+import { prefetchPages, prefetchPlan } from '../../utils/prefetch';
 import { toLite, useLibrary } from '../../store/library';
 import { colors as appColors, darkColors as colors, radius, spacing } from '../../theme';
 
@@ -109,17 +110,19 @@ function Reader({ chapterId, mangaId }: { chapterId: string; mangaId: string }) 
 
   // Download the next few pages to disk while the current one is being read, so they are already there when the
   // reader scrolls to them. Near the end, also fetch the first pages of the next chapter.
+  // Sources with very large pages download fewer at a time (nearest first) and look further ahead.
+  const plan = prefetchPlan(hasLargeImages(mangaId));
   useEffect(() => {
-    prefetchPages(pages, page + 1, PREFETCH_AHEAD);
-  }, [pages, page]);
+    prefetchPages(pages, page + 1, plan.ahead, plan.parallel);
+  }, [pages, page, plan.ahead, plan.parallel]);
   const nextPrefetched = useRef<string | null>(null);
   useEffect(() => {
     if (!next || !isReadable(next) || pages.length === 0 || page < pages.length - 3 || nextPrefetched.current === next.id) return;
     nextPrefetched.current = next.id;
     getChapterPages(mangaId, next.id, dataSaver)
-      .then((p) => prefetchPages(p, 0, 3))
+      .then((p) => prefetchPages(p, 0, 3, plan.parallel))
       .catch(() => {});
-  }, [next, pages.length, page, mangaId, dataSaver]);
+  }, [next, pages.length, page, mangaId, dataSaver, plan.parallel]);
 
   // Record "currently reading" as soon as we know which chapter this is.
   const opened = useRef<string | null>(null);

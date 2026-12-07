@@ -180,6 +180,11 @@ export async function searchAll(
   return { items, state: { offsets, done }, hasMore };
 }
 
+/** True when the source of this title sends very large page images (see `largeImages` in ./types). */
+export function hasLargeImages(mangaId: string): boolean {
+  return splitId(mangaId).provider.largeImages === true;
+}
+
 export async function getManga(id: string): Promise<Manga> {
   const { provider, rawId } = splitId(id);
   return globalize(provider, await provider.getManga(rawId));

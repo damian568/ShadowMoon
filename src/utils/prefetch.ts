@@ -2,29 +2,77 @@ import { Image } from 'expo-image';
 
 /** How many pages ahead of the one being read are downloaded in advance. */
 export const PREFETCH_AHEAD = 4;
+/** How many pages are downloaded at the same time. */
+export const PREFETCH_PARALLEL = 4;
+
+/**
+ * Some sources send each page as a very large file (several MB, see `largeImages` in src/providers/types.ts). Fetching
+ * many of those at once only splits the connection between them, so the page being read arrives later. Such sources
+ * download fewer pages at the same time (the nearest one first, finishing sooner) and look further ahead.
+ */
+export const LARGE_IMAGES = { ahead: 8, parallel: 2 } as const;
+export const NORMAL_IMAGES = { ahead: PREFETCH_AHEAD, parallel: PREFETCH_PARALLEL } as const;
+
+/** How far ahead and how many at once, for a source with large pages or not. */
+export const prefetchPlan = (largeImages: boolean) => (largeImages ? LARGE_IMAGES : NORMAL_IMAGES);
 
 // Addresses already asked for, so scrolling back and forth never downloads the same page twice.
 const requested = new Set<string>();
 const MAX_REMEMBERED = 600;
 
-/**
- * Download `count` pages starting at `from` into the disk cache (not into memory), so they are ready when the reader
- * scrolls to them. Pages already requested are skipped; ones that fail are forgotten so a later call tries again.
- */
-export function prefetchPages(pages: readonly string[], from: number, count: number = PREFETCH_AHEAD): void {
-  const urls = pages.slice(Math.max(0, from), Math.max(0, from) + count).filter((u) => u && !requested.has(u));
-  if (urls.length === 0) return;
-  if (requested.size > MAX_REMEMBERED) requested.clear();
-  for (const u of urls) requested.add(u);
-  const forget = () => urls.forEach((u) => requested.delete(u));
-  Image.prefetch(urls, 'disk')
-    .then((ok) => {
-      if (!ok) forget();
-    })
-    .catch(forget);
+/** Pages waiting for a free slot, nearest first. `group` is the chapter they belong to. */
+let queue: { url: string; group: string }[] = [];
+let running = 0;
+
+function pump(parallel: number) {
+  while (running < parallel && queue.length > 0) {
+    const { url } = queue.shift()!;
+    running++;
+    const forget = () => requested.delete(url);
+    Image.prefetch([url], 'disk')
+      .then((ok) => {
+        if (!ok) forget();
+      })
+      .catch(forget)
+      .finally(() => {
+        running--;
+        pump(parallel);
+      });
+  }
 }
 
-/** For tests: forget what was already requested. */
+/**
+ * Download `count` pages starting at `from` into the disk cache (not into memory), so they are ready when the reader
+ * scrolls to them. At most `parallel` download at the same time, nearest page first. Pages already requested are
+ * skipped; ones that fail are forgotten so a later call tries again. Pages of the same chapter that are still waiting
+ * but are no longer ahead of the reader (it jumped) are dropped instead of downloaded.
+ */
+export function prefetchPages(pages: readonly string[], from: number, count: number = PREFETCH_AHEAD, parallel: number = PREFETCH_PARALLEL): void {
+  const start = Math.max(0, from);
+  const wanted = pages.slice(start, start + count).filter(Boolean);
+  const group = pages[0] ?? '';
+
+  // The reader moved on: pages of this chapter that are still waiting and are no longer wanted are not downloaded.
+  const keep = new Set(wanted);
+  queue = queue.filter((item) => {
+    if (item.group !== group || keep.has(item.url)) return true;
+    requested.delete(item.url);
+    return false;
+  });
+
+  const fresh = wanted.filter((u) => !requested.has(u));
+  if (fresh.length === 0) return;
+  if (requested.size > MAX_REMEMBERED) requested.clear();
+  for (const url of fresh) {
+    requested.add(url);
+    queue.push({ url, group });
+  }
+  pump(parallel);
+}
+
+/** For tests: forget what was already requested and what is waiting. */
 export function _resetPrefetch() {
   requested.clear();
+  queue = [];
+  running = 0;
 }

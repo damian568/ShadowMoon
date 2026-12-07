@@ -11,6 +11,7 @@ import {
   getMangaByIds,
   getMangaCached,
   getProvider,
+  hasLargeImages,
   kindOfId,
   listProviders,
   makeId,
@@ -184,6 +185,19 @@ describe('getChaptersCached', () => {
     await getChaptersCached(manga, 'fr');
     expect(getChapters).toHaveBeenCalledTimes(2);
     expect(getChapters).toHaveBeenCalledWith(expect.objectContaining({ id: 'chap-cache' }), 'en'); // raw id is passed on
+  });
+});
+
+describe('hasLargeImages', () => {
+  it('follows the source of the title', () => {
+    (provider('vortex') as Provider).largeImages = true;
+    try {
+      expect(hasLargeImages('vortex:abc')).toBe(true);
+      expect(hasLargeImages('mangaread:abc')).toBe(false);
+      expect(hasLargeImages('abc')).toBe(false); // MangaDex ids have no prefix
+    } finally {
+      delete (provider('vortex') as Provider).largeImages;
+    }
   });
 });
 
