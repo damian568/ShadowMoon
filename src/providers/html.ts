@@ -5,6 +5,7 @@
 import { parse, type HTMLElement } from 'node-html-parser';
 
 import { foregroundInFlight } from '../utils/foreground';
+import { REQUEST_TIMEOUT_MS, TimeoutError, withDeadline } from '../utils/net';
 
 const HEADERS = {
   'User-Agent':
@@ -67,17 +68,22 @@ async function loadHtmlText(url: string, siteName: string, attempt: number, form
   await throttle(url);
   let res: Response;
   try {
-    res = await fetch(
-      url,
-      form
-        ? {
-            method: 'POST',
-            headers: { ...HEADERS, 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams(form).toString(),
-          }
-        : { headers: HEADERS },
+    // A website that never answers ends with an error after a while, instead of leaving the screen loading for ever.
+    res = await withDeadline(REQUEST_TIMEOUT_MS, (signal) =>
+      fetch(
+        url,
+        form
+          ? {
+              method: 'POST',
+              headers: { ...HEADERS, 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams(form).toString(),
+              signal,
+            }
+          : { headers: HEADERS, signal },
+      ),
     );
-  } catch {
+  } catch (e) {
+    if (e instanceof TimeoutError) throw new Error(`${siteName} took too long to answer. Try again.`);
     throw new Error('Network error — check your internet connection.');
   }
   if ((res.status === 429 || res.status >= 500) && attempt < 2) {

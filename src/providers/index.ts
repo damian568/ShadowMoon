@@ -299,15 +299,53 @@ export async function getChapters(manga: Pick<Manga, 'id' | 'chapterNumbersReset
   return provider.getChapters({ ...(manga as Manga), id: rawId }, language);
 }
 
-export function getChapterPages(mangaId: string, chapterId: string, dataSaver: boolean): Promise<string[]> {
-  return asForeground(() => splitId(mangaId).provider.getChapterPages(chapterId, dataSaver));
+// The page list of a chapter is kept for a few minutes, so the next chapter, fetched while you read the end of this
+// one, is there the moment you tap Next (it used to be asked for again: a request in the website's line, plus its gap).
+// The picture addresses of some sources expire, so this is short, and `force` (used when a picture fails) asks again.
+const CHAPTER_TTL = 5 * 60 * 1000;
+const CHAPTER_CACHE_MAX = 30;
+type Kept<T> = { at: number; value: Promise<T>; settled: boolean };
+/** A request still waiting after this long is not handed out again: the next ask starts a new one. */
+const PENDING_STALE_MS = 45 * 1000;
+
+/** Keep the answer of `load` under `key` (also while it is still being fetched). A failed answer is never kept. */
+function keepFor<T>(cache: Map<string, Kept<T>>, key: string, force: boolean, load: () => Promise<T>): Promise<T> {
+  const hit = cache.get(key);
+  const age = hit ? Date.now() - hit.at : Infinity;
+  if (!force && hit && age < CHAPTER_TTL && (hit.settled || age < PENDING_STALE_MS)) return hit.value;
+  const entry: Kept<T> = { at: Date.now(), value: load(), settled: false };
+  cache.set(key, entry);
+  if (cache.size > CHAPTER_CACHE_MAX) cache.delete(cache.keys().next().value as string);
+  entry.value.then(
+    () => {
+      entry.settled = true;
+    },
+    () => {
+      if (cache.get(key) === entry) cache.delete(key);
+    },
+  );
+  return entry.value;
+}
+
+const pageListCache = new Map<string, Kept<string[]>>();
+const chapterTextCache = new Map<string, Kept<string[]>>();
+
+export function getChapterPages(mangaId: string, chapterId: string, dataSaver: boolean, force = false): Promise<string[]> {
+  const key = `${mangaId}|${chapterId}|${dataSaver ? 'saver' : 'full'}`;
+  return keepFor(pageListCache, key, force, () => asForeground(() => splitId(mangaId).provider.getChapterPages(chapterId, dataSaver)));
 }
 
 /** The paragraphs of a novel chapter (novel sources only). */
 export async function getChapterText(mangaId: string, chapterId: string): Promise<string[]> {
   const { provider } = splitId(mangaId);
   if (!provider.getChapterText) throw new Error(`${provider.name} has no text chapters.`);
-  return asForeground(() => provider.getChapterText!(chapterId));
+  return keepFor(chapterTextCache, `${mangaId}|${chapterId}`, false, () => asForeground(() => provider.getChapterText!(chapterId)));
+}
+
+/** For tests: forget the kept chapters. */
+export function _clearChapterCaches() {
+  pageListCache.clear();
+  chapterTextCache.clear();
 }
 
 export async function getStats(id: string): Promise<MangaStats | null> {

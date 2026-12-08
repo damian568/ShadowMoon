@@ -4,6 +4,8 @@
  * of a title that was found on MangaDex.
  */
 
+import { REQUEST_TIMEOUT_MS, withDeadline } from '../utils/net';
+
 const ENDPOINT = 'https://graphql.anilist.co';
 
 export interface AniListInfo {
@@ -58,11 +60,14 @@ export async function getAniListInfo(manga: { id: string; title: string; altTitl
   let result: AniListInfo | null = null;
   try {
     for (const search of names) {
-      const res = await fetch(ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ query: QUERY, variables: { search } }),
-      });
+      const res = await withDeadline(REQUEST_TIMEOUT_MS, (signal) =>
+        fetch(ENDPOINT, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ query: QUERY, variables: { search } }),
+          signal,
+        }),
+      );
       if (!res.ok) break;
       const json = await res.json();
       const hit = pickMatch(json?.data?.Page?.media ?? [], names, manga.type);

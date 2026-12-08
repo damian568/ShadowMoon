@@ -3,6 +3,7 @@
  * so these tests exercise only the registry's own logic: ids, multi-source search and type look-ups.
  */
 import {
+  _clearChapterCaches,
   DEFAULT_NOVEL_PROVIDER_ID,
   DEFAULT_PROVIDER_ID,
   findOnOtherSources,
@@ -590,5 +591,110 @@ describe('the update check and the user loading something', () => {
     await jest.advanceTimersByTimeAsync(2500);
     await check;
     expect(getMangaMock('vortex')).toHaveBeenCalledTimes(1);
+  });
+});
+
+// --- the next chapter is kept ready -----------------------------------------------------------------------------
+
+describe('kept chapters (so Next opens at once)', () => {
+  const pagesMock = () => provider('mangaread').getChapterPages as jest.Mock;
+  beforeEach(() => {
+    _clearChapterCaches();
+    _resetForeground();
+    pagesMock().mockReset().mockImplementation(async (chapterId: string) => [`${chapterId}-1.jpg`, `${chapterId}-2.jpg`]);
+    (provider('novelbin').getChapterText as jest.Mock | undefined) ??= jest.fn();
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('asks the source once when the same chapter is asked for again (fetched ahead, then opened)', async () => {
+    const first = await getChapterPages('mangaread:a', 'c2', false);
+    const again = await getChapterPages('mangaread:a', 'c2', false);
+    expect(again).toBe(first);
+    expect(pagesMock()).toHaveBeenCalledTimes(1);
+  });
+
+  it('two asks at the same moment share one request', async () => {
+    await Promise.all([getChapterPages('mangaread:a', 'c2', false), getChapterPages('mangaread:a', 'c2', false)]);
+    expect(pagesMock()).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps chapters, titles and data-saver choices apart', async () => {
+    await getChapterPages('mangaread:a', 'c2', false);
+    await getChapterPages('mangaread:a', 'c3', false);
+    await getChapterPages('mangaread:b', 'c2', false);
+    await getChapterPages('mangaread:a', 'c2', true);
+    expect(pagesMock()).toHaveBeenCalledTimes(4);
+  });
+
+  it('asks again after five minutes (picture addresses can expire)', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-08T10:00:00.000Z'));
+    await getChapterPages('mangaread:a', 'c2', false);
+    jest.setSystemTime(new Date('2026-12-08T10:04:00.000Z'));
+    await getChapterPages('mangaread:a', 'c2', false);
+    expect(pagesMock()).toHaveBeenCalledTimes(1);
+    jest.setSystemTime(new Date('2026-12-08T10:06:00.000Z'));
+    await getChapterPages('mangaread:a', 'c2', false);
+    expect(pagesMock()).toHaveBeenCalledTimes(2);
+  });
+
+  it('force asks the source again (a picture failed to load)', async () => {
+    await getChapterPages('mangaread:a', 'c2', false);
+    await getChapterPages('mangaread:a', 'c2', false, true);
+    expect(pagesMock()).toHaveBeenCalledTimes(2);
+  });
+
+  it('never keeps a failed request: the next ask tries again', async () => {
+    pagesMock().mockRejectedValueOnce(new Error('offline'));
+    await expect(getChapterPages('mangaread:a', 'c2', false)).rejects.toThrow('offline');
+    await expect(getChapterPages('mangaread:a', 'c2', false)).resolves.toEqual(['c2-1.jpg', 'c2-2.jpg']);
+    expect(pagesMock()).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps at most 30 chapters, dropping the oldest', async () => {
+    for (let i = 0; i < 31; i++) await getChapterPages('mangaread:a', `c${i}`, false);
+    expect(pagesMock()).toHaveBeenCalledTimes(31);
+    await getChapterPages('mangaread:a', 'c30', false); // newest: kept
+    expect(pagesMock()).toHaveBeenCalledTimes(31);
+    await getChapterPages('mangaread:a', 'c0', false); // oldest: gone
+    expect(pagesMock()).toHaveBeenCalledTimes(32);
+  });
+
+  it('keeps the text of a novel chapter the same way', async () => {
+    const text = provider('novelbin').getChapterText as jest.Mock;
+    text.mockReset().mockResolvedValue(['one', 'two']);
+    await getChapterText('novelbin:n', 'c2');
+    await getChapterText('novelbin:n', 'c2');
+    expect(text).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a chapter request that never ends', () => {
+  const pagesMock = () => provider('mangaread').getChapterPages as jest.Mock;
+  beforeEach(() => {
+    _clearChapterCaches();
+    _resetForeground();
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('is not handed out again: after 45 seconds the next ask starts a new request', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-08T10:00:00.000Z'));
+    pagesMock().mockReset().mockImplementationOnce(() => new Promise<string[]>(() => {})); // never answers
+    void getChapterPages('mangaread:a', 'c2', false);
+    pagesMock().mockImplementation(async () => ['p1']);
+
+    jest.setSystemTime(new Date('2026-12-08T10:00:30.000Z'));
+    void getChapterPages('mangaread:a', 'c2', false); // still within 45 s: shares the waiting request
+    expect(pagesMock()).toHaveBeenCalledTimes(1);
+
+    jest.setSystemTime(new Date('2026-12-08T10:00:46.000Z'));
+    await expect(getChapterPages('mangaread:a', 'c2', false)).resolves.toEqual(['p1']);
+    expect(pagesMock()).toHaveBeenCalledTimes(2);
+  });
+
+  it('force always starts a new request, even when one is waiting', async () => {
+    pagesMock().mockReset().mockImplementationOnce(() => new Promise<string[]>(() => {}));
+    void getChapterPages('mangaread:a', 'c3', false);
+    pagesMock().mockImplementation(async () => ['p9']);
+    await expect(getChapterPages('mangaread:a', 'c3', false, true)).resolves.toEqual(['p9']);
   });
 });

@@ -2,6 +2,7 @@ import { parse } from 'node-html-parser';
 
 import { clearPageCache, getHtml, getHtmlText, imgUrl, parseReleaseDate, text } from '../providers/html';
 import { asForeground } from '../utils/foreground';
+import { REQUEST_TIMEOUT_MS } from '../utils/net';
 import { instantTimers, mockFetch } from './helpers';
 
 afterEach(() => {
@@ -121,7 +122,7 @@ describe('getHtmlText', () => {
     jest.restoreAllMocks();
     const delays: number[] = [];
     jest.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
-      delays.push(ms ?? 0);
+      if (ms !== REQUEST_TIMEOUT_MS) delays.push(ms ?? 0); // the request deadline is not a wait
       fn();
       return 0;
     }) as unknown as typeof setTimeout);
@@ -145,7 +146,7 @@ describe('getHtmlText', () => {
     jest.restoreAllMocks();
     const delays: number[] = [];
     jest.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
-      delays.push(ms ?? 0);
+      if (ms !== REQUEST_TIMEOUT_MS) delays.push(ms ?? 0); // the request deadline is not a wait
       fn();
       return 0;
     }) as unknown as typeof setTimeout);

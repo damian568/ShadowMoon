@@ -2,6 +2,7 @@
  * MangaDex provider — https://api.mangadex.org/docs/
  * Free, ad-free, community-run. Requests are throttled to stay under its rate limit (~5/s).
  */
+import { REQUEST_TIMEOUT_MS, TimeoutError, withDeadline } from '../utils/net';
 import {
   isReadable,
   type Chapter,
@@ -68,8 +69,9 @@ async function request<T>(path: string, params: Record<string, QueryValue> = {},
   await throttle();
   let res: Response;
   try {
-    res = await fetch(`${API}${path}${buildQuery(params)}`, { headers: HEADERS });
-  } catch {
+    res = await withDeadline(REQUEST_TIMEOUT_MS, (signal) => fetch(`${API}${path}${buildQuery(params)}`, { headers: HEADERS, signal }));
+  } catch (e) {
+    if (e instanceof TimeoutError) throw new ApiError('MangaDex took too long to answer. Try again.');
     throw new ApiError('Network error — check your internet connection.');
   }
   if (res.status === 429 && attempt < 2) {
