@@ -33,7 +33,8 @@ import { Button, ErrorView, Loading } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
 import { chapterKeyToMark } from '../../utils/chapters';
 import { holdForeground } from '../../utils/foreground';
-import { prefetchPages, prefetchPlan } from '../../utils/prefetch';
+import { retryDelay, STALL_MS } from '../../utils/imageRetry';
+import { nextChapterStep, prefetchPages, prefetchPlan } from '../../utils/prefetch';
 import { toLite, useLibrary } from '../../store/library';
 import { colors as appColors, darkColors as colors, radius, spacing } from '../../theme';
 
@@ -61,12 +62,34 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
   // The pictures come first: the page addresses and the title are fetched together, and the reader opens as soon as
   // they are ready. The chapter list (only needed for Prev/Next and the read marker) loads after that, in the
   // background; before, the first page waited for it, which on a big series or a slow connection took seconds.
-  const q = useAsync(async () => {
-    const [manga, pages] = await Promise.all([getMangaCached(mangaId), getChapterPages(mangaId, chapterId, dataSaver)]);
+  const q = useAsync(async (force) => {
+    const [manga, pages] = await Promise.all([getMangaCached(mangaId, force), getChapterPages(mangaId, chapterId, dataSaver, force)]);
     return { manga, pages };
   }, [chapterId, mangaId, dataSaver]);
   const manga = q.data?.manga;
-  const chaptersQ = useAsync(async () => (manga ? getChaptersCached(manga, language) : undefined), [manga?.id, language]);
+  const chaptersQ = useAsync(async (force) => (manga ? getChaptersCached(manga, language, force) : undefined), [manga?.id, language]);
+
+  // Loading for a long time (a stalled connection): say so and offer "Try again", instead of a spinner for ever.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!q.loading || q.data) return;
+    const timer = setTimeout(() => setSlow(true), 10_000);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [q.loading, q.data]);
+
+  // The chapter list is only needed for Prev/Next. If it did not load, try once more by itself shortly after, and show a
+  // button for the rest (before, Next just stayed greyed out and only restarting the app brought it back).
+  const retriedChapters = useRef(false);
+  const reloadChapters = chaptersQ.refresh;
+  useEffect(() => {
+    if (!chaptersQ.error || retriedChapters.current) return;
+    retriedChapters.current = true;
+    const timer = setTimeout(reloadChapters, 4000);
+    return () => clearTimeout(timer);
+  }, [chaptersQ.error, reloadChapters]);
 
   // The image server URL expires after a while; re-request it if images start failing.
   // Remember which chapter the refreshed pages belong to, so they are ignored automatically after navigating.
@@ -83,7 +106,7 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
     refreshing.current = true;
     lastRefresh.current = Date.now();
     try {
-      const pages = await getChapterPages(mangaId, chapterId, dataSaver);
+      const pages = await getChapterPages(mangaId, chapterId, dataSaver, true); // true: ask the website again
       if (pages.join('\n') !== pagesRef.current.join('\n')) {
         setFresh({ chapterId, pages });
         setPageToken((t) => t + 1);
@@ -120,14 +143,20 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
   useEffect(() => {
     prefetchPages(pages, page + 1, plan.ahead, plan.parallel);
   }, [pages, page, plan.ahead, plan.parallel]);
-  const nextPrefetched = useRef<string | null>(null);
+  // Get the next chapter ready while the end of this one is read, so Next opens at once: halfway its page list, near the
+  // end its first pages, on the last page a good start (see nextChapterStep). The page list is kept by the registry, so
+  // tapping Next does not ask for it again, and a failed request is simply tried again at the next step.
+  const nextId = next && isReadable(next) ? next.id : undefined;
+  const step = nextChapterStep(page, pages.length);
   useEffect(() => {
-    if (!next || !isReadable(next) || pages.length === 0 || page < pages.length - 3 || nextPrefetched.current === next.id) return;
-    nextPrefetched.current = next.id;
-    getChapterPages(mangaId, next.id, dataSaver)
-      .then((p) => prefetchPages(p, 0, 3, plan.parallel))
+    if (!nextId || step === 'none') return;
+    getChapterPages(mangaId, nextId, dataSaver)
+      .then((list) => {
+        if (step === 'start') prefetchPages(list, 0, 3, plan.parallel);
+        else if (step === 'more') prefetchPages(list, 0, plan.ahead, plan.parallel);
+      })
       .catch(() => {});
-  }, [next, pages.length, page, mangaId, dataSaver, plan.parallel]);
+  }, [nextId, step, mangaId, dataSaver, plan.ahead, plan.parallel]);
 
   // Record "currently reading" as soon as we know which chapter this is.
   const opened = useRef<string | null>(null);
@@ -171,7 +200,12 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
     return (
       <View style={[styles.root, { backgroundColor: appColors.bg }]}>
         <StatusBar hidden />
-        <Loading label="Loading pages…" />
+        <Loading label={slow ? 'This is taking longer than usual…' : 'Loading pages…'} />
+        {slow ? (
+          <View style={styles.slowRetry}>
+            <Button label="Try again" icon="refresh" onPress={q.refresh} />
+          </View>
+        ) : null}
         <CloseButton top={insets.top} />
       </View>
     );
@@ -179,7 +213,7 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
   if (q.error && !q.data) {
     return (
       <View style={[styles.root, { backgroundColor: appColors.bg }]}>
-        <ErrorView message={q.error} onRetry={q.reload} />
+        <ErrorView message={q.error} onRetry={q.refresh} />
         <CloseButton top={insets.top} />
       </View>
     );
@@ -250,9 +284,15 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
               <Ionicons name="play-skip-back" size={18} color={colors.text} />
               <Text style={styles.navText}>Prev</Text>
             </Pressable>
-            <Text style={styles.pageText}>
-              {pages.length ? `${Math.min(page + 1, pages.length)} / ${pages.length}` : '—'}
-            </Text>
+            {chaptersQ.error && !chapters ? (
+              <Pressable onPress={chaptersQ.refresh} hitSlop={10}>
+                <Text style={styles.pageText}>Chapters did not load · tap to retry</Text>
+              </Pressable>
+            ) : (
+              <Text style={styles.pageText}>
+                {pages.length ? `${Math.min(page + 1, pages.length)} / ${pages.length}` : '—'}
+              </Text>
+            )}
             <Pressable onPress={() => goTo(next)} disabled={!next} style={[styles.navBtn, !next && { opacity: 0.35 }]}>
               <Text style={styles.navText}>Next</Text>
               <Ionicons name="play-skip-forward" size={18} color={colors.text} />
@@ -322,6 +362,52 @@ function VerticalReader({ pages, onTap, onPage, onImageError, footer }: {
   );
 }
 
+/**
+ * Loading of one page picture: a failure is tried again by itself (twice, after a short wait), and a picture that
+ * neither loads nor fails for a long time counts as failed (a stalled download shows no error). Only after that does
+ * "tap to retry" appear, and the page list is asked for again in case the picture addresses had expired.
+ * `attempt` is used as the picture's key, so each retry loads it afresh.
+ */
+function usePageLoading(onGiveUp: () => void) {
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const failures = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+
+  const fail = useCallback(() => {
+    const wait = retryDelay(failures.current);
+    failures.current += 1;
+    if (wait == null) {
+      setFailed(true);
+      onGiveUp();
+      return;
+    }
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setAttempt((a) => a + 1), wait);
+  }, [onGiveUp]);
+
+  // A download that neither loads nor fails.
+  useEffect(() => {
+    if (loaded || failed) return;
+    const stall = setTimeout(fail, STALL_MS);
+    return () => clearTimeout(stall);
+  }, [attempt, loaded, failed, fail]);
+
+  const retryNow = useCallback(() => {
+    failures.current = 0;
+    setFailed(false);
+    setLoaded(false);
+    setAttempt((a) => a + 1);
+  }, []);
+
+  return { attempt, failed, loaded, onLoaded: () => setLoaded(true), fail, retryNow };
+}
+
 const VerticalPage = memo(function VerticalPage({ url, index, width, ratio, onLoad, onTap, onError }: {
   url: string;
   index: number;
@@ -331,7 +417,7 @@ const VerticalPage = memo(function VerticalPage({ url, index, width, ratio, onLo
   onTap: () => void;
   onError: () => void;
 }) {
-  const [failed, setFailed] = useState(false);
+  const { attempt, failed, onLoaded, fail, retryNow } = usePageLoading(onError);
   const height = width * (ratio ?? 1.45);
   return (
     <Pressable onPress={onTap} style={{ width, height, backgroundColor: '#000' }}>
@@ -342,13 +428,7 @@ const VerticalPage = memo(function VerticalPage({ url, index, width, ratio, onLo
         </View>
       )}
       {failed ? (
-        <Pressable
-          style={styles.pageLoading}
-          onPress={() => {
-            setFailed(false);
-            onError();
-          }}
-        >
+        <Pressable style={styles.pageLoading} onPress={retryNow}>
           <Ionicons name="refresh" size={28} color={colors.textMuted} />
           <Text style={styles.pageNumber}>Couldn&apos;t load page {index + 1} · tap to retry</Text>
         </Pressable>
@@ -359,14 +439,18 @@ const VerticalPage = memo(function VerticalPage({ url, index, width, ratio, onLo
         //  - "disk" keeps the downloaded file but not the decoded picture, so scrolling past pages frees their memory;
         //  - "rgb" decodes with 2 bytes per pixel instead of 4 on Android (half the memory; a little less colour depth).
         <Image
+          key={attempt}
           source={url}
           style={{ width, height }}
           contentFit="cover"
           cachePolicy="disk"
           decodeFormat="rgb"
           recyclingKey={url}
-          onLoad={(e) => onLoad(index, e.source.width, e.source.height)}
-          onError={() => setFailed(true)}
+          onLoad={(e) => {
+            onLoaded();
+            onLoad(index, e.source.width, e.source.height);
+          }}
+          onError={fail}
         />
       )}
     </Pressable>
@@ -441,8 +525,7 @@ const ZoomPage = memo(function ZoomPage({ url, index, width, height, onPress, on
   onPress: (e: GestureResponderEvent) => void;
   onError: () => void;
 }) {
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const { attempt, failed, loaded, onLoaded, fail, retryNow } = usePageLoading(onError);
   return (
     <ScrollView
       style={{ width, height }}
@@ -462,24 +545,19 @@ const ZoomPage = memo(function ZoomPage({ url, index, width, height, onPress, on
           </View>
         )}
         {failed ? (
-          <Pressable
-            style={styles.pageLoading}
-            onPress={() => {
-              setFailed(false);
-              onError();
-            }}
-          >
+          <Pressable style={styles.pageLoading} onPress={retryNow}>
             <Ionicons name="refresh" size={28} color={colors.textMuted} />
             <Text style={styles.pageNumber}>Couldn&apos;t load page {index + 1} · tap to retry</Text>
           </Pressable>
         ) : (
           <Image
+            key={attempt}
             source={url}
             style={{ width, height }}
             contentFit="contain"
             cachePolicy="memory-disk"
-            onLoad={() => setLoaded(true)}
-            onError={() => setFailed(true)}
+            onLoad={onLoaded}
+            onError={fail}
           />
         )}
       </Pressable>
@@ -571,6 +649,7 @@ const styles = StyleSheet.create({
   },
   navText: { color: colors.text, fontWeight: '700' },
   pageText: { color: colors.textMuted, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  slowRetry: { position: 'absolute', left: 0, right: 0, bottom: 120, alignItems: 'center', paddingHorizontal: 40 },
   pageLoading: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 8 },
   pageNumber: { color: colors.textDim, fontSize: 13 },
   noPages: { color: colors.textMuted, textAlign: 'center', marginBottom: spacing.lg },

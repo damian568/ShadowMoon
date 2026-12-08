@@ -70,6 +70,22 @@ export function prefetchPages(pages: readonly string[], from: number, count: num
   pump(parallel);
 }
 
+/**
+ * How far to get the NEXT chapter ready, from how far through this one the reader is:
+ *  - 'list':  halfway: ask for the next chapter's page list (one small request);
+ *  - 'start': in the last three pages: also download its first pages;
+ *  - 'more':  on the last page: the reader is done, so download a good start of the next chapter.
+ * Each step includes the earlier ones; asking again for what is already there costs nothing.
+ */
+export type NextChapterStep = 'none' | 'list' | 'start' | 'more';
+export function nextChapterStep(page: number, total: number): NextChapterStep {
+  if (total <= 0) return 'none';
+  if (page >= total - 1) return 'more';
+  if (page >= total - 3) return 'start';
+  if (page >= Math.floor(total / 2)) return 'list';
+  return 'none';
+}
+
 /** For tests: forget what was already requested and what is waiting. */
 export function _resetPrefetch() {
   requested.clear();

@@ -1,6 +1,15 @@
 import { Image } from 'expo-image';
 
-import { LARGE_IMAGES, NORMAL_IMAGES, PREFETCH_AHEAD, PREFETCH_PARALLEL, _resetPrefetch, prefetchPages, prefetchPlan } from '../utils/prefetch';
+import {
+  LARGE_IMAGES,
+  NORMAL_IMAGES,
+  PREFETCH_AHEAD,
+  PREFETCH_PARALLEL,
+  _resetPrefetch,
+  nextChapterStep,
+  prefetchPages,
+  prefetchPlan,
+} from '../utils/prefetch';
 
 jest.mock('expo-image', () => ({ Image: { prefetch: jest.fn() } }));
 const prefetch = Image.prefetch as unknown as jest.Mock;
@@ -163,5 +172,32 @@ describe('sources with very large pages', () => {
     expect(prefetchPlan(false)).toBe(NORMAL_IMAGES);
     expect(LARGE_IMAGES.parallel).toBeLessThan(PREFETCH_PARALLEL);
     expect(LARGE_IMAGES.ahead).toBeGreaterThan(PREFETCH_AHEAD);
+  });
+});
+
+describe('nextChapterStep (how far to get the next chapter ready)', () => {
+  it('does nothing while the start of the chapter is read', () => {
+    expect(nextChapterStep(0, 20)).toBe('none');
+    expect(nextChapterStep(8, 20)).toBe('none');
+  });
+  it('asks for the page list halfway', () => {
+    expect(nextChapterStep(10, 20)).toBe('list');
+    expect(nextChapterStep(16, 20)).toBe('list');
+  });
+  it('downloads the first pages in the last three pages', () => {
+    expect(nextChapterStep(17, 20)).toBe('start');
+    expect(nextChapterStep(18, 20)).toBe('start');
+  });
+  it('downloads a good start on the last page', () => {
+    expect(nextChapterStep(19, 20)).toBe('more');
+    expect(nextChapterStep(25, 20)).toBe('more'); // past the end counts too
+  });
+  it('works for short chapters', () => {
+    expect(nextChapterStep(0, 3)).toBe('start');
+    expect(nextChapterStep(0, 1)).toBe('more');
+    expect(nextChapterStep(1, 5)).toBe('none');
+  });
+  it('does nothing before the pages are known', () => {
+    expect(nextChapterStep(0, 0)).toBe('none');
   });
 });

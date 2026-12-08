@@ -67,6 +67,14 @@ export function NovelReader({ chapterId, mangaId, chapterKey }: { chapterId: str
   const [percent, setPercent] = useState(0);
   const toggleUi = useCallback(() => setUiVisible((v) => !v), []);
 
+  // From halfway, fetch the next chapter's text: the registry keeps it, so Next opens at once.
+  const nextId = next && isReadable(next) ? next.id : undefined;
+  const nearEnd = percent >= 50;
+  useEffect(() => {
+    if (!nextId || !nearEnd) return;
+    getChapterText(mangaId, nextId).catch(() => {});
+  }, [nextId, nearEnd, mangaId]);
+
   // Record "currently reading" as soon as we know which chapter this is.
   const opened = useRef<string | null>(null);
   useEffect(() => {
