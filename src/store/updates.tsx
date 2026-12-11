@@ -4,7 +4,8 @@ import { AppState } from 'react-native';
 import { getChapters, getMangaByIds, primeChapterCache, splitId } from '../providers';
 import { interleaveBy, runPool, withTimeout } from '../utils/async';
 import { waitUntilQuiet } from '../utils/foreground';
-import { note } from './diagnostics';
+import { SLOW_CHAPTERS_MS } from '../utils/diagnostics';
+import { note, reportProblem, reportSlow } from './diagnostics';
 import { libraryOfKind, toLite, useLibrary, useStableCallback, type UpdateResult } from './library';
 
 /** Chapter lists fetched at the same time. Each website is still asked politely (see src/providers/html.ts). */
@@ -112,17 +113,22 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
         if (!alive()) return;
         await waitUntilQuiet(); // a chapter the user is opening goes first
         if (!alive()) return;
+        const startedAt = Date.now();
         try {
           const chapters = await withTimeout(getChapters(manga, language), CHAPTERS_TIMEOUT_MS, 'The source did not answer in time.');
+          const took = Date.now() - startedAt;
+          if (took >= SLOW_CHAPTERS_MS) reportSlow(`Update check: chapters from ${splitId(manga.id).provider.name}`, took, `For example "${manga.title}".`);
           primeChapterCache(manga.id, language, chapters);
           const last = chapters[chapters.length - 1];
           result.totalChapters = chapters.length;
           result.chapterKeys = chapters.map((c) => c.key);
           result.latestChapterLabel = last ? (last.chapter ? `Ch. ${last.chapter}` : 'Oneshot') : undefined;
           result.latestChapterAt = last?.readableAt;
-        } catch {
+        } catch (e) {
           // Leave latestUploadedChapter unchanged so it is retried next time.
           result.latestUploadedChapter = entries[manga.id]?.latestUploadedChapter ?? null;
+          // Saved per source (not per title), so one source being down is one problem with a count.
+          reportProblem('update', `Update check: chapters from ${splitId(manga.id).provider.name} did not load`, `For example "${manga.title}": ${e instanceof Error ? e.message : String(e)}`);
         }
         if (!alive()) return;
         waiting.push(result);
@@ -134,6 +140,7 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
       flush();
       if (tracked.length === 0 || toRefresh.length === 0) applyUpdates([]); // nothing to refresh: still note that a check ran
     } catch (e: any) {
+      reportProblem('update', 'Update check failed', e?.message ?? 'Could not check for updates');
       if (alive()) {
         flush();
         setErrorOf({ scope: mine, message: e?.message ?? 'Could not check for updates' });

@@ -1,8 +1,12 @@
 import {
   MAX_BREADCRUMBS,
   MAX_ERRORS,
+  MAX_PROBLEMS,
   addBreadcrumb,
   addError,
+  addNote,
+  addProblem,
+  removeProblem,
   emptyDiagnostics,
   formatReport,
   markClean,
@@ -93,6 +97,96 @@ describe('errors', () => {
   it('accepts something that is not an Error', () => {
     expect(addError(emptyDiagnostics(), 'plain text', T0).errors[0].message).toBe('plain text');
     expect(addError(emptyDiagnostics(), { code: 5 }, T0).errors[0].message).toBe('[object Object]');
+  });
+});
+
+describe('saved problems', () => {
+  const started = () => startSession(emptyDiagnostics(), T0, '1.8.0');
+
+  it('saves a problem with the app version and the time', () => {
+    const d = addProblem(started(), { kind: 'load', title: 'Chapter list did not load', detail: 'timeout' }, T0 + 5);
+    expect(d.problems).toEqual([{ kind: 'load', title: 'Chapter list did not load', detail: 'timeout', firstAt: T0 + 5, at: T0 + 5, count: 1, version: '1.8.0' }]);
+  });
+
+  it('the same problem again is counted and moves to the newest, a different one is added', () => {
+    let d = addProblem(started(), { kind: 'picture', title: 'A picture would not load' }, 1);
+    d = addProblem(d, { kind: 'load', title: 'Search did not work' }, 2);
+    d = addProblem(d, { kind: 'picture', title: 'A picture would not load' }, 3);
+    expect(d.problems.map((p) => p.title)).toEqual(['Search did not work', 'A picture would not load']);
+    expect(d.problems[1]).toMatchObject({ count: 2, firstAt: 1, at: 3 });
+  });
+
+  it('keeps only the newest MAX_PROBLEMS, ignores an empty title and cuts long text', () => {
+    let d = started();
+    for (let i = 0; i < MAX_PROBLEMS + 5; i++) d = addProblem(d, { kind: 'load', title: `p${i}` }, i);
+    expect(d.problems).toHaveLength(MAX_PROBLEMS);
+    expect(d.problems[0].title).toBe('p5');
+    expect(addProblem(d, { kind: 'load', title: '   ' }, 1)).toBe(d);
+    expect(addProblem(started(), { kind: 'load', title: 'x'.repeat(500), detail: 'y'.repeat(5000) }, 1).problems[0]).toMatchObject({
+      title: 'x'.repeat(200),
+      detail: 'y'.repeat(1000),
+    });
+  });
+
+  it('a slow load is one problem however long it took: counted, with the latest time', () => {
+    let d = addProblem(started(), { kind: 'slow', title: 'Chapter pictures (Asura) was slow', detail: 'Took 9 s' }, 1);
+    d = addProblem(d, { kind: 'slow', title: 'Chapter pictures (Asura) was slow', detail: 'Took 21 s' }, 2);
+    expect(d.problems).toHaveLength(1);
+    expect(d.problems[0]).toMatchObject({ count: 2, firstAt: 1, at: 2, detail: 'Took 21 s' });
+    expect(formatReport(d)).toMatch(/\[Slow\] Chapter pictures \(Asura\) was slow \(x2\)/);
+  });
+
+  it('low memory is saved and survives reading back', () => {
+    const d = addProblem(started(), { kind: 'memory', title: 'The phone reported low memory' }, 1);
+    expect(parseDiagnostics(JSON.stringify(d)).problems[0].kind).toBe('memory');
+  });
+
+  it('removes one problem', () => {
+    let d = addProblem(started(), { kind: 'load', title: 'a' }, 1);
+    d = addProblem(d, { kind: 'load', title: 'b' }, 2);
+    expect(removeProblem(d, d.problems[0]).problems.map((p) => p.title)).toEqual(['b']);
+  });
+
+  it('a note keeps what the app was doing just before', () => {
+    let d = addBreadcrumb(started(), 'screen /library', T0 + 1);
+    d = addBreadcrumb(d, 'reading Asura, chapter 3, page 2 of 9', T0 + 2);
+    d = addNote(d, 'Chapter 3 shows blank pages', T0 + 3);
+    expect(d.problems[0]).toMatchObject({ kind: 'note', title: 'Chapter 3 shows blank pages' });
+    expect(d.problems[0].detail).toBe('Just before: screen /library → reading Asura, chapter 3, page 2 of 9');
+  });
+
+  it('an unexpected exit is saved as a problem, with its own version and last action; a clean one is not', () => {
+    let d = startSession(emptyDiagnostics(), T0, '1.7.0');
+    d = addBreadcrumb(d, 'reading Manhwa18, chapter 12', T0 + 1);
+    d = startSession(d, T0 + 1000, '1.8.0');
+    expect(d.problems).toHaveLength(1);
+    expect(d.problems[0]).toMatchObject({ kind: 'crash', version: '1.7.0', detail: 'Last thing it was doing: reading Manhwa18, chapter 12' });
+    expect(d.session?.version).toBe('1.8.0');
+    expect(startSession(markClean(d), T0 + 2000, '1.8.0').problems).toHaveLength(1);
+  });
+
+  it('an error is saved as a problem too', () => {
+    const d = addError(started(), new Error('undefined is not a function'), T0, true);
+    expect(d.problems[0]).toMatchObject({ kind: 'error', title: 'Error that closed the app: undefined is not a function' });
+  });
+
+  it('round-trips and ignores damaged problems', () => {
+    const d = addProblem(started(), { kind: 'update', title: 'Update check failed', detail: 'x' }, 5);
+    expect(parseDiagnostics(JSON.stringify(d))).toEqual(d);
+    const text = JSON.stringify({ problems: [{ kind: 'nope', title: 'a', at: 1, firstAt: 1, count: 1 }, { kind: 'load', title: 5 }, { kind: 'load', title: 'ok', at: 1, firstAt: 1, count: 2 }] });
+    expect(parseDiagnostics(text).problems).toEqual([{ kind: 'load', title: 'ok', at: 1, firstAt: 1, count: 2, version: '?' }]);
+    expect(parseDiagnostics('{"errors":[]}').problems).toEqual([]); // saved before problems existed
+  });
+
+  it('is part of the report, newest first, with counts', () => {
+    let d = addProblem(started(), { kind: 'picture', title: 'A picture would not load (Asura)', detail: 'asura:/x, chapter 4' }, T0 + 1);
+    d = addProblem(d, { kind: 'picture', title: 'A picture would not load (Asura)', detail: 'asura:/x, chapter 4' }, T0 + 2);
+    d = addNote(d, 'Blank page', T0 + 3);
+    const text = formatReport(d);
+    expect(text).toMatch(/Saved problems \(2\)/);
+    expect(text.indexOf('[My note] Blank page')).toBeLessThan(text.indexOf('[Pictures] A picture would not load'));
+    expect(text).toMatch(/\(x2\)/);
+    expect(text).toMatch(/asura:\/x, chapter 4/);
   });
 });
 

@@ -1,6 +1,7 @@
 /**
  * Keeps the diagnostics record (see src/utils/diagnostics.ts) on the phone and feeds it.
  * Nothing leaves the phone: it is only shown in Settings → Diagnostics, where it can be copied.
+ * Problems (a chapter that would not load, an update check that failed, the user's own notes) are saved there until cleared.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
@@ -10,12 +11,18 @@ import { AppState } from 'react-native';
 import {
   addBreadcrumb,
   addError,
+  addNote,
+  addProblem,
   emptyDiagnostics,
+  MAX_PROBLEMS,
   markClean,
   markRunning,
   parseDiagnostics,
+  removeProblem,
   startSession,
   type Diagnostics,
+  type Problem,
+  type ProblemKind,
 } from '../utils/diagnostics';
 
 const KEY = 'shadowmoon:diagnostics:v1';
@@ -50,7 +57,12 @@ export function startDiagnostics(): Promise<void> {
         // an unreadable record starts a new one
       }
       // Anything noted while the record was being read (an early error) is kept.
-      data = { ...startSession(stored, Date.now(), Constants.expoConfig?.version ?? '?'), errors: [...stored.errors, ...data.errors] };
+      const started = startSession(stored, Date.now(), Constants.expoConfig?.version ?? '?');
+      data = {
+        ...started,
+        errors: [...stored.errors, ...data.errors],
+        problems: [...started.problems, ...data.problems].slice(-MAX_PROBLEMS),
+      };
       save();
       emit();
       AppState.addEventListener('change', (next) => {
@@ -77,13 +89,46 @@ export function recordError(error: unknown, fatal = false) {
   emit();
 }
 
+/**
+ * Save a problem so it can be fixed later (Settings → Diagnostics). Never throws and never waits: it is safe to call
+ * from any failure. The same problem again is counted, not added twice.
+ */
+export function reportProblem(kind: ProblemKind, title: string, detail?: unknown) {
+  try {
+    const text = detail == null ? undefined : detail instanceof Error ? detail.message : typeof detail === 'string' ? detail : String(detail);
+    data = addProblem(data, { kind, title, detail: text }, Date.now());
+    saveSoon();
+    emit();
+  } catch {
+    // saving a problem must never cause one
+  }
+}
+
+/** Save that something took long ("Chapter pictures (Asura) was slow", "Took 14 s"). Only the latest time is kept, with a count. */
+export function reportSlow(what: string, ms: number, extra?: string) {
+  reportProblem('slow', `${what} was slow`, `Took ${Math.round(ms / 1000)} s${extra ? `. ${extra}` : ''}`);
+}
+
+/** A note written by the user, saved with what the app was doing. */
+export function saveNote(text: string) {
+  data = addNote(data, text, Date.now());
+  save();
+  emit();
+}
+
+export function deleteProblem(problem: Problem) {
+  data = removeProblem(data, problem);
+  save();
+  emit();
+}
+
 export function getDiagnostics(): Diagnostics {
   return data;
 }
 
-/** Forget the last unexpected exit and the errors (after they have been read). */
+/** Forget the last unexpected exit, the errors and all saved problems. */
 export function clearDiagnostics() {
-  data = { ...data, lastUnexpectedExit: null, errors: [] };
+  data = { ...data, lastUnexpectedExit: null, errors: [], problems: [] };
   save();
   emit();
 }

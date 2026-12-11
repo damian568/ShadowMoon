@@ -270,7 +270,9 @@ export default function SettingsScreen() {
           subtitle={
             diagnostics.lastUnexpectedExit
               ? 'The app closed unexpectedly last time. Tap to see what it was doing.'
-              : 'If the app closes on its own, see what it was doing.'
+              : diagnostics.problems.length > 0
+                ? `${diagnostics.problems.length} saved ${diagnostics.problems.length === 1 ? 'problem' : 'problems'} to look at later.`
+                : 'Problems are saved here so they can be fixed later.'
           }
           danger={!!diagnostics.lastUnexpectedExit}
           onPress={() => router.push('/diagnostics')}

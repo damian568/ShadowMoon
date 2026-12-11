@@ -20,7 +20,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { chapterLabel, getChaptersCached, getChapterText, getMangaCached, isReadable, type Chapter } from '../providers';
+import { chapterLabel, getChaptersCached, getChapterText, getMangaCached, isReadable, splitId, type Chapter } from '../providers';
 import { useAsync } from '../hooks/useAsync';
 import { NOVEL_FONT_SIZES, toLite, useLibrary } from '../store/library';
 import { useScheme } from '../store/appearance';
@@ -54,7 +54,7 @@ export function NovelReader({ chapterId, mangaId, chapterKey }: { chapterId: str
     const [manga, paragraphs] = await Promise.all([getMangaCached(mangaId), getChapterText(mangaId, chapterId)]);
     const chapters = await getChaptersCached(manga, language);
     return { manga, chapters, paragraphs };
-  }, [chapterId, mangaId, language]);
+  }, [chapterId, mangaId, language], `Chapter text (${splitId(mangaId).provider.name}, ${mangaId}, chapter ${chapterKey ?? chapterId})`);
 
   const manga = q.data?.manga;
   const chapters = q.data?.chapters;
