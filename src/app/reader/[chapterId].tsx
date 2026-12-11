@@ -33,7 +33,8 @@ import { NovelReader } from '../../components/NovelReader';
 import { Button, ErrorView, Loading } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
 import { chapterKeyToMark } from '../../utils/chapters';
-import { note } from '../../store/diagnostics';
+import { note, reportProblem, reportSlow } from '../../store/diagnostics';
+import { SLOW_PICTURE_MS } from '../../utils/diagnostics';
 import { holdForeground } from '../../utils/foreground';
 import { retryDelay, STALL_MS } from '../../utils/imageRetry';
 import { nextChapterStep, prefetchPages, prefetchPlan } from '../../utils/prefetch';
@@ -43,6 +44,9 @@ import { colors as appColors, darkColors as colors, radius, spacing } from '../.
 type Mode = 'vertical' | 'paged';
 
 const VIEWABILITY = { itemVisiblePercentThreshold: 10 };
+
+/** What is being read ("Asura, asura:/x, chapter 4"), for naming a slow picture in Settings → Diagnostics. */
+let pictureContext = '';
 
 export default function ReaderScreen() {
   const { chapterId, mangaId, chapterKey } = useLocalSearchParams<{ chapterId: string; mangaId: string; chapterKey?: string }>();
@@ -67,9 +71,13 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
   const q = useAsync(async (force) => {
     const [manga, pages] = await Promise.all([getMangaCached(mangaId, force), getChapterPages(mangaId, chapterId, dataSaver, force)]);
     return { manga, pages };
-  }, [chapterId, mangaId, dataSaver]);
+  }, [chapterId, mangaId, dataSaver], `Chapter pictures (${splitId(mangaId).provider.name}, ${mangaId}, chapter ${chapterKey ?? chapterId})`);
   const manga = q.data?.manga;
-  const chaptersQ = useAsync(async (force) => (manga ? getChaptersCached(manga, language, force) : undefined), [manga?.id, language]);
+  const chaptersQ = useAsync(
+    async (force) => (manga ? getChaptersCached(manga, language, force) : undefined),
+    [manga?.id, language],
+    `Chapter list for Next/Previous (${splitId(mangaId).provider.name}, ${manga?.title ?? mangaId})`,
+  );
 
   // Loading for a long time (a stalled connection): say so and offer "Try again", instead of a spinner for ever.
   const [slow, setSlow] = useState(false);
@@ -110,6 +118,8 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
   const refreshing = useRef(false);
   const lastRefresh = useRef(0);
   const refreshPages = useCallback(async () => {
+    // A picture gave up after its own retries: saved for Settings → Diagnostics (many pages at once count as one).
+    reportProblem('picture', `A picture would not load (${splitId(mangaId).provider.name})`, `${mangaId}, chapter ${chapterKey ?? chapterId}`);
     if (refreshing.current || Date.now() - lastRefresh.current < 15_000) return;
     refreshing.current = true;
     lastRefresh.current = Date.now();
@@ -123,7 +133,7 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
     } finally {
       refreshing.current = false;
     }
-  }, [mangaId, chapterId, dataSaver]);
+  }, [mangaId, chapterId, chapterKey, dataSaver]);
 
   const chapters = chaptersQ.data;
   const loadedPages = q.data?.pages;
@@ -171,6 +181,12 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
   // running out of memory on very large pictures is the usual cause).
   const sourceName = splitId(mangaId).provider.name;
   const chapterNumber = chapter?.chapter ?? chapterKey ?? '?';
+  useEffect(() => {
+    pictureContext = `${sourceName}, ${mangaId}, chapter ${chapterNumber}`;
+    return () => {
+      pictureContext = '';
+    };
+  }, [sourceName, mangaId, chapterNumber]);
   useEffect(() => {
     if (pages.length === 0) return;
     note(`reading ${sourceName}, chapter ${chapterNumber}, page ${Math.min(page + 1, pages.length)} of ${pages.length}, ${mode} mode${largeImages ? ', very large pictures' : ''}`);
@@ -397,9 +413,24 @@ function usePageLoading(onGiveUp: () => void) {
   const [failed, setFailed] = useState(false);
   const failures = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // When this picture started loading (including its retries), to save a slow one in Settings → Diagnostics.
+  const startedAt = useRef(0);
+  const reportedSlow = useRef(false);
 
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
+  useEffect(() => {
+    startedAt.current = Date.now();
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, []);
+
+  const onLoaded = useCallback(() => {
+    setLoaded(true);
+    const took = Date.now() - startedAt.current;
+    if (!reportedSlow.current && startedAt.current > 0 && took >= SLOW_PICTURE_MS) {
+      reportedSlow.current = true;
+      reportSlow(`A picture${pictureContext ? ` (${pictureContext})` : ''}`, took, failures.current > 0 ? `It had to be tried again ${failures.current} time(s).` : undefined);
+    }
   }, []);
 
   const fail = useCallback(() => {
@@ -433,7 +464,7 @@ function usePageLoading(onGiveUp: () => void) {
     setAttempt((a) => a + 1);
   }, []);
 
-  return { attempt, failed, loaded, onLoaded: () => setLoaded(true), fail, retryNow };
+  return { attempt, failed, loaded, onLoaded, fail, retryNow };
 }
 
 const VerticalPage = memo(function VerticalPage({ url, index, width, ratio, onLoad, onTap, onError }: {

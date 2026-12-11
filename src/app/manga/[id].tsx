@@ -69,6 +69,7 @@ export default function MangaScreen() {
       return { manga, chapters };
     },
     [id, language],
+    `Title page and chapter list (${splitId(id).provider.name}, ${id})`,
   );
   const stats = useAsync<MangaStats | null>(() => getStats(id).catch(() => null), [id]);
   const anilist = useAsync<AniListInfo | null>(

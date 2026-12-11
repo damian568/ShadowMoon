@@ -31,6 +31,8 @@ import { MangaCard } from '../../components/MangaCard';
 import { Chip, EmptyState, ErrorView, SourceIcon } from '../../components/ui';
 import { activeProviderId, contentRatings, useSettings } from '../../store/library';
 import { useScheme } from '../../store/appearance';
+import { reportProblem, reportSlow } from '../../store/diagnostics';
+import { SLOW_LOAD_MS } from '../../utils/diagnostics';
 import { colors, radius, spacing, themedStyles } from '../../theme';
 
 const TYPES: { key: MangaType | 'all'; label: string }[] = [
@@ -135,6 +137,7 @@ export default function SearchScreen() {
       if (offset === 0) setLoading(true);
       else setLoadingMore(true);
       setError(null);
+      const startedAt = Date.now();
       try {
         const base = {
           title: debounced || undefined,
@@ -174,8 +177,13 @@ export default function SearchScreen() {
           const seen = new Set(prev.map((m) => m.id));
           return [...prev, ...pageItems.filter((m) => !seen.has(m.id))];
         });
+        const took = Date.now() - startedAt;
+        if (took >= SLOW_LOAD_MS) reportSlow(`Search (${source === 'all' && debounced ? 'all sources' : source === 'all' ? activeProviderId(settings) : source})`, took);
       } catch (e: any) {
-        if (id === requestId.current) setError(e?.message ?? 'Search failed');
+        if (id === requestId.current) {
+          setError(e?.message ?? 'Search failed');
+          reportProblem('load', 'Search did not work', e?.message ?? 'Search failed');
+        }
       } finally {
         if (id === requestId.current) {
           setLoading(false);

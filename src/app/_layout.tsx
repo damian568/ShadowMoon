@@ -9,7 +9,7 @@ import { UpdateOverlay } from '../components/UpdateOverlay';
 import { AppearanceProvider, useScheme } from '../store/appearance';
 import { releaseMemory } from '../providers';
 import { AuthProvider } from '../store/auth';
-import { installErrorHandlers, note, startDiagnostics } from '../store/diagnostics';
+import { installErrorHandlers, note, reportProblem, startDiagnostics } from '../store/diagnostics';
 import { LibraryProvider } from '../store/library';
 import { ProfilesProvider } from '../store/profiles';
 import { UpdatesProvider } from '../store/updates';
@@ -34,6 +34,7 @@ function MemoryGuard() {
   useEffect(() => {
     const subscription = AppState.addEventListener('memoryWarning', () => {
       note('the phone reported low memory');
+      reportProblem('memory', 'The phone reported low memory', 'The app let go of kept pages and pictures. If the app closes soon after, running out of memory is the likely cause; see what was open just before.');
       releaseMemory();
       void Image.clearMemoryCache();
     });

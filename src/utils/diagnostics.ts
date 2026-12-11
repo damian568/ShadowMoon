@@ -6,7 +6,9 @@
  *  - a "session" that is marked clean when the app goes to the background; if the next start finds one that never was,
  *    the app ended unexpectedly, and the last things it did (breadcrumbs: the screen, the chapter and page being read,
  *    an update check running) say where;
- *  - the last few JavaScript errors, caught before the app closes.
+ *  - the last few JavaScript errors, caught before the app closes;
+ *  - a list of saved problems (failed loads, pictures that would not show, failed update checks, errors, crashes and
+ *    the user's own notes), kept until cleared so they can be fixed later.
  * Pure logic (no React, no storage) so it can be tested; src/store/diagnostics.ts keeps it on the phone.
  */
 
@@ -34,14 +36,81 @@ export interface ErrorInfo {
   fatal: boolean;
 }
 
+/** How many saved problems are kept; the oldest go first. */
+export const MAX_PROBLEMS = 150;
+
+export type ProblemKind = 'load' | 'slow' | 'picture' | 'update' | 'error' | 'crash' | 'memory' | 'note';
+
+/** A load that takes this long is saved as slow (Settings → Diagnostics). */
+export const SLOW_LOAD_MS = 8000;
+/** A page picture that takes this long to appear is saved as slow. */
+export const SLOW_PICTURE_MS = 10_000;
+/** One title's chapter list in the update check. */
+export const SLOW_CHAPTERS_MS = 15_000;
+
+/**
+ * One saved problem. The same problem happening again is not added twice: it is counted (and moves to the newest).
+ * `note` ones are written by the user ("Add a note"), with what the app was doing at that moment.
+ */
+export interface Problem {
+  kind: ProblemKind;
+  title: string;
+  detail?: string;
+  firstAt: number;
+  at: number;
+  count: number;
+  version: string;
+}
+
 export interface Diagnostics {
   session: SessionInfo | null;
   /** The newest session that ended without being marked clean (a crash, or the phone closing the app). */
   lastUnexpectedExit: (SessionInfo & { noticedAt: number }) | null;
   errors: ErrorInfo[];
+  /** Everything that went wrong (and the user's notes), kept until cleared so it can be fixed later. */
+  problems: Problem[];
 }
 
-export const emptyDiagnostics = (): Diagnostics => ({ session: null, lastUnexpectedExit: null, errors: [] });
+export const emptyDiagnostics = (): Diagnostics => ({ session: null, lastUnexpectedExit: null, errors: [], problems: [] });
+
+export const problemKindLabel: Record<ProblemKind, string> = {
+  load: 'Did not load',
+  slow: 'Slow',
+  picture: 'Pictures',
+  update: 'Update check',
+  error: 'Error',
+  crash: 'App closed',
+  memory: 'Low memory',
+  note: 'My note',
+};
+
+/** Every kind there is (read back from storage, so a kind added here can never be dropped by mistake). */
+const KINDS = Object.keys(problemKindLabel) as ProblemKind[];
+
+/** Save a problem. The same one again (same kind, title and detail) is counted instead of added. */
+export function addProblem(d: Diagnostics, p: { kind: ProblemKind; title: string; detail?: string }, now: number): Diagnostics {
+  const title = p.title.trim().slice(0, 200);
+  if (!title) return d;
+  const detail = p.detail?.trim().slice(0, 1000) || undefined;
+  // A slow load is the same problem whatever time it took, so it matches on its title and shows the latest time.
+  const same = d.problems.find((x) => x.kind === p.kind && x.title === title && (p.kind === 'slow' || x.detail === detail));
+  const rest = same ? d.problems.filter((x) => x !== same) : d.problems;
+  const entry: Problem = same
+    ? { ...same, at: now, count: same.count + 1, ...(p.kind === 'slow' ? { detail } : {}) }
+    : { kind: p.kind, title, ...(detail ? { detail } : {}), firstAt: now, at: now, count: 1, version: d.session?.version ?? '?' };
+  return { ...d, problems: [...rest, entry].slice(-MAX_PROBLEMS) };
+}
+
+/** Remove one saved problem. */
+export function removeProblem(d: Diagnostics, problem: Problem): Diagnostics {
+  return { ...d, problems: d.problems.filter((x) => x !== problem) };
+}
+
+/** A note by the user, with the last things the app did (so it is clear where they were). */
+export function addNote(d: Diagnostics, text: string, now: number): Diagnostics {
+  const doing = (d.session?.breadcrumbs ?? []).slice(-5).map((b) => b.text);
+  return addProblem(d, { kind: 'note', title: text, detail: doing.length ? `Just before: ${doing.join(' → ')}` : undefined }, now);
+}
 
 /** Read what was saved, ignoring anything damaged. */
 export function parseDiagnostics(raw: string | null | undefined): Diagnostics {
@@ -62,6 +131,17 @@ export function parseDiagnostics(raw: string | null | undefined): Diagnostics {
     };
     const last = session(v.lastUnexpectedExit);
     const noticedAt = (v.lastUnexpectedExit as { noticedAt?: unknown } | null)?.noticedAt;
+    const isProblem = (p: unknown): p is Problem => {
+      const x = p as Problem | null;
+      return (
+        !!x &&
+        KINDS.includes(x.kind) &&
+        typeof x.title === 'string' &&
+        typeof x.at === 'number' &&
+        typeof x.firstAt === 'number' &&
+        typeof x.count === 'number'
+      );
+    };
     return {
       session: session(v.session),
       lastUnexpectedExit: last ? { ...last, noticedAt: typeof noticedAt === 'number' ? noticedAt : last.startedAt } : null,
@@ -69,6 +149,9 @@ export function parseDiagnostics(raw: string | null | undefined): Diagnostics {
         ? v.errors
             .filter((e): e is ErrorInfo => !!e && typeof (e as ErrorInfo).message === 'string' && typeof (e as ErrorInfo).at === 'number')
             .slice(-MAX_ERRORS)
+        : [],
+      problems: Array.isArray(v.problems)
+        ? v.problems.filter(isProblem).map((p) => ({ ...p, version: typeof p.version === 'string' ? p.version : '?' })).slice(-MAX_PROBLEMS)
         : [],
     };
   } catch {
@@ -80,7 +163,17 @@ export function parseDiagnostics(raw: string | null | undefined): Diagnostics {
 export function startSession(d: Diagnostics, now: number, version: string): Diagnostics {
   const previous = d.session;
   const lastUnexpectedExit = previous && !previous.clean ? { ...previous, noticedAt: now } : d.lastUnexpectedExit;
-  return { ...d, lastUnexpectedExit, session: { startedAt: now, version, clean: false, breadcrumbs: [] } };
+  const started = { ...d, lastUnexpectedExit, session: { startedAt: now, version, clean: false, breadcrumbs: [] } };
+  if (!previous || previous.clean) return started;
+  // The app ended without going to the background: keep it among the saved problems, with the last thing it was doing.
+  const last = previous.breadcrumbs[previous.breadcrumbs.length - 1];
+  const withVersion = { ...started, session: { ...started.session, version: previous.version } }; // the problem belongs to the old version
+  const saved = addProblem(
+    withVersion,
+    { kind: 'crash', title: 'The app closed unexpectedly', detail: last ? `Last thing it was doing: ${last.text}` : undefined },
+    now,
+  );
+  return { ...saved, session: started.session };
 }
 
 /** The app went to the background in the normal way. */
@@ -105,7 +198,12 @@ export function addError(d: Diagnostics, error: unknown, now: number, fatal = fa
   const message = error instanceof Error ? error.message : String(error);
   const stack = error instanceof Error ? error.stack?.split('\n').slice(0, 12).join('\n') : undefined;
   const entry: ErrorInfo = { at: now, message: message.slice(0, 500), ...(stack ? { stack } : {}), fatal };
-  return { ...d, errors: [...d.errors, entry].slice(-MAX_ERRORS) };
+  const next = { ...d, errors: [...d.errors, entry].slice(-MAX_ERRORS) };
+  return addProblem(
+    next,
+    { kind: 'error', title: `${fatal ? 'Error that closed the app: ' : 'Error: '}${message.slice(0, 150)}`, detail: stack?.split('\n').slice(0, 5).join('\n') },
+    now,
+  );
 }
 
 const clock = (t: number) => new Date(t).toISOString().replace('T', ' ').slice(0, 19);
@@ -128,6 +226,15 @@ export function formatReport(d: Diagnostics): string {
     for (const e of d.errors) {
       lines.push(`  ${clock(e.at)}${e.fatal ? ' (closed the app)' : ''}: ${e.message}`);
       if (e.stack) lines.push(...e.stack.split('\n').slice(0, 6).map((s) => `    ${s.trim()}`));
+    }
+  }
+  if (d.problems.length > 0) {
+    lines.push('');
+    lines.push(`Saved problems (${d.problems.length}), newest first:`);
+    for (const p of [...d.problems].reverse()) {
+      lines.push(`  [${problemKindLabel[p.kind]}] ${p.title}${p.count > 1 ? ` (x${p.count})` : ''}`);
+      lines.push(`    ${clock(p.at)}, version ${p.version}${p.count > 1 ? `, first seen ${clock(p.firstAt)}` : ''}`);
+      if (p.detail) lines.push(...p.detail.split('\n').map((s) => `    ${s.trim()}`));
     }
   }
   return lines.join('\n');
