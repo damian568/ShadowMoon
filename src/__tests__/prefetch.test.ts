@@ -5,6 +5,7 @@ import {
   NORMAL_IMAGES,
   PREFETCH_AHEAD,
   PREFETCH_PARALLEL,
+  SAVER_IMAGES,
   _resetPrefetch,
   nextChapterStep,
   prefetchPages,
@@ -199,5 +200,18 @@ describe('nextChapterStep (how far to get the next chapter ready)', () => {
   });
   it('does nothing before the pages are known', () => {
     expect(nextChapterStep(0, 0)).toBe('none');
+  });
+});
+
+describe('data saver', () => {
+  it('downloads only the next page or two, one at a time', () => {
+    expect(prefetchPlan(false, true)).toBe(SAVER_IMAGES);
+    expect(prefetchPlan(true, true)).toBe(SAVER_IMAGES); // even for a source with very large pictures
+    expect(SAVER_IMAGES.ahead).toBeLessThan(PREFETCH_AHEAD);
+    expect(SAVER_IMAGES.parallel).toBe(1);
+  });
+  it('is off by default', () => {
+    expect(prefetchPlan(false)).toBe(NORMAL_IMAGES);
+    expect(prefetchPlan(true)).toBe(LARGE_IMAGES);
   });
 });

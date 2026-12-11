@@ -4,6 +4,7 @@ import { AppState } from 'react-native';
 import { getChapters, getMangaByIds, primeChapterCache, splitId } from '../providers';
 import { interleaveBy, runPool, withTimeout } from '../utils/async';
 import { waitUntilQuiet } from '../utils/foreground';
+import { note } from './diagnostics';
 import { libraryOfKind, toLite, useLibrary, useStableCallback, type UpdateResult } from './library';
 
 /** Chapter lists fetched at the same time. Each website is still asked politely (see src/providers/html.ts). */
@@ -61,6 +62,7 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
     const language = state.settings.language;
     const entries = state.entries;
     running.current = mine; // a check running for another library is dropped by this
+    note(`update check started (${tracked.length} titles)`);
     setCheckingScope(mine);
     setErrorOf(null);
     const report = (done: number, total: number) => {
@@ -137,6 +139,7 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
         setErrorOf({ scope: mine, message: e?.message ?? 'Could not check for updates' });
       }
     } finally {
+      note('update check ended');
       if (running.current === mine) running.current = null;
       setCheckingScope((current) => (current === mine ? null : current));
       setProgressOf((current) => (current?.scope === mine ? null : current));

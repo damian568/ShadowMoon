@@ -358,15 +358,28 @@ export async function getStats(id: string): Promise<MangaStats | null> {
 // ---------------------------------------------------------------------------
 
 const TTL = 10 * 60 * 1000;
+/**
+ * At most this many titles are kept in each cache, the oldest dropped first. The update check puts the chapter list of
+ * every title it refreshes into the cache, and a chapter list can hold over a thousand chapters: without a limit a
+ * big library filled the phone's memory with chapter lists nobody asked for again.
+ */
+const CACHE_MAX = 40;
 const mangaCache = new Map<string, { at: number; value: Manga }>();
 const chapterCache = new Map<string, { at: number; value: Chapter[] }>();
+
+/** Put `value` in `cache` as the newest entry, dropping the oldest ones above the limit. */
+function remember<T>(cache: Map<string, { at: number; value: T }>, key: string, value: T) {
+  cache.delete(key); // so it counts as the newest
+  cache.set(key, { at: Date.now(), value });
+  while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
+}
 
 export async function getMangaCached(id: string, force = false): Promise<Manga> {
   if (force) clearPageCache(); // a manual refresh must see what the website has now
   const hit = mangaCache.get(id);
   if (!force && hit && Date.now() - hit.at < TTL) return hit.value;
   const value = await getManga(id);
-  mangaCache.set(id, { at: Date.now(), value });
+  remember(mangaCache, id, value);
   return value;
 }
 
@@ -376,13 +389,25 @@ export async function getChaptersCached(manga: Manga, language: string, force = 
   const hit = chapterCache.get(key);
   if (!force && hit && Date.now() - hit.at < TTL) return hit.value;
   const value = await asForeground(() => getChapters(manga, language)); // the title screen is waiting for this
-  chapterCache.set(key, { at: Date.now(), value });
+  remember(chapterCache, key, value);
   return value;
 }
 
 export function primeChapterCache(mangaId: string, language: string, chapters: Chapter[]) {
-  chapterCache.set(`${mangaId}:${language}`, { at: Date.now(), value: chapters });
+  remember(chapterCache, `${mangaId}:${language}`, chapters);
 }
 
 // Exposed for tests.
 export const _internal = { localize };
+
+/** The phone is short of memory: let go of everything that can be fetched again (kept titles, chapter lists, pages). */
+export function releaseMemory() {
+  mangaCache.clear();
+  chapterCache.clear();
+  pageListCache.clear();
+  chapterTextCache.clear();
+  clearPageCache();
+}
+
+/** For tests: how many titles each cache holds. */
+export const _cacheSizes = () => ({ manga: mangaCache.size, chapters: chapterCache.size });

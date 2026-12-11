@@ -260,13 +260,28 @@ export interface PendingUpload {
   hash: string;
 }
 
+// An entry is never changed in place (the store makes a new object for every change), so its cloud form and hash only
+// have to be worked out once per entry object. Without this, every change to the library (each group of update
+// results, each chapter read) turned every title into text again to compare it, which stalls a big library.
+const pendingCache = new WeakMap<LibraryEntry, PendingUpload>();
+
+/** The cloud form of an entry with its hash, worked out once per entry object. */
+export function pendingOf(entry: LibraryEntry): PendingUpload {
+  let hit = pendingCache.get(entry);
+  if (!hit) {
+    const data = toSynced(entry);
+    hit = { id: entry.id, data, hash: hashSynced(data) };
+    pendingCache.set(entry, hit);
+  }
+  return hit;
+}
+
 /** Titles whose cloud form differs from what was last uploaded or downloaded (`known`: id -> hash). */
 export function entriesToUpload(entries: Record<string, LibraryEntry>, known: ReadonlyMap<string, string>): PendingUpload[] {
   const out: PendingUpload[] = [];
   for (const entry of Object.values(entries)) {
-    const data = toSynced(entry);
-    const hash = hashSynced(data);
-    if (known.get(entry.id) !== hash) out.push({ id: entry.id, data, hash });
+    const pending = pendingOf(entry);
+    if (known.get(entry.id) !== pending.hash) out.push(pending);
   }
   return out;
 }

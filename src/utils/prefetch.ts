@@ -13,8 +13,12 @@ export const PREFETCH_PARALLEL = 4;
 export const LARGE_IMAGES = { ahead: 8, parallel: 2 } as const;
 export const NORMAL_IMAGES = { ahead: PREFETCH_AHEAD, parallel: PREFETCH_PARALLEL } as const;
 
-/** How far ahead and how many at once, for a source with large pages or not. */
-export const prefetchPlan = (largeImages: boolean) => (largeImages ? LARGE_IMAGES : NORMAL_IMAGES);
+/** Data saver is on: only the next page or two, one at a time, so pictures that may never be read do not use the data. */
+export const SAVER_IMAGES = { ahead: 2, parallel: 1 } as const;
+
+/** How far ahead and how many at once, for a source with large pages or not, and for data saver. */
+export const prefetchPlan = (largeImages: boolean, dataSaver = false) =>
+  dataSaver ? SAVER_IMAGES : largeImages ? LARGE_IMAGES : NORMAL_IMAGES;
 
 // Addresses already asked for, so scrolling back and forth never downloads the same page twice.
 const requested = new Set<string>();

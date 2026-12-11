@@ -317,6 +317,11 @@ export default function SearchScreen() {
           contentContainerStyle={{ gap: spacing.lg, paddingBottom: spacing.xl, paddingTop: headerH + spacing.sm }}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.6}
+          // Search can load hundreds of titles: keep only the cards near the screen alive (each holds a cover picture).
+          initialNumToRender={12}
+          maxToRenderPerBatch={9}
+          windowSize={7}
+          removeClippedSubviews
           keyboardDismissMode="on-drag"
           ListHeaderComponent={
             debounced ? (

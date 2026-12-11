@@ -12,6 +12,7 @@ import { Chip, SourceIcon } from '../../components/ui';
 import { getProvider, visibleProviders, type ContentKind } from '../../providers';
 import { useAuth } from '../../store/auth';
 import { activeProviderId, NOVEL_FONT_SIZES, useLibrary, type ReaderMode } from '../../store/library';
+import { useDiagnostics } from '../../store/diagnostics';
 import { useProfiles } from '../../store/profiles';
 import { useSync, type SyncApi } from '../../sync/SyncProvider';
 import { useSignOut } from '../../sync/useSignOut';
@@ -57,6 +58,7 @@ export default function SettingsScreen() {
   const sync = useSync();
   const signOut = useSignOut();
   const profiles = useProfiles();
+  const diagnostics = useDiagnostics();
   const s = state.settings;
   const novel = s.contentKind === 'novel';
   const sources = visibleProviders(s.showMature, s.contentKind);
@@ -262,6 +264,17 @@ export default function SettingsScreen() {
           />
         )}
         <Row icon="moon-outline" title="ShadowMoon" subtitle={`Version ${Constants.expoConfig?.version ?? '1.0.0'} · no ads, no tracking`} />
+        <Row
+          icon={diagnostics.lastUnexpectedExit ? 'warning-outline' : 'bug-outline'}
+          title="Diagnostics"
+          subtitle={
+            diagnostics.lastUnexpectedExit
+              ? 'The app closed unexpectedly last time. Tap to see what it was doing.'
+              : 'If the app closes on its own, see what it was doing.'
+          }
+          danger={!!diagnostics.lastUnexpectedExit}
+          onPress={() => router.push('/diagnostics')}
+        />
         <Row
           icon="cloud-download-outline"
           title="App updates"
