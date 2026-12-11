@@ -1,4 +1,4 @@
-import { MAX_WAIT_MS, QUIET_MS, _resetForeground, asForeground, holdForeground, userIsBusy, waitUntilQuiet } from '../utils/foreground';
+import { FOREGROUND_MAX_MS, MAX_WAIT_MS, QUIET_MS, _resetForeground, asForeground, holdForeground, userIsBusy, waitUntilQuiet } from '../utils/foreground';
 
 beforeEach(() => {
   _resetForeground();
@@ -74,5 +74,27 @@ describe('waitUntilQuiet (what background work calls before each request)', () =
     await jest.advanceTimersByTimeAsync(1300);
     await waiting;
     expect(resumed).toBe(true);
+  });
+});
+
+describe('a request that never ends', () => {
+  it('stops counting as busy after 90 seconds, so the update check and the request line are not held for ever', async () => {
+    void asForeground(() => new Promise<void>(() => {})); // never settles
+    expect(userIsBusy()).toBe(true);
+    jest.advanceTimersByTime(FOREGROUND_MAX_MS - 1000);
+    expect(userIsBusy()).toBe(true);
+    jest.advanceTimersByTime(2000);
+    jest.advanceTimersByTime(QUIET_MS + 100);
+    expect(userIsBusy()).toBe(false);
+  });
+
+  it('releasing twice (the safety timer, then the request ending) counts only once', async () => {
+    let finish!: () => void;
+    const work = asForeground(() => new Promise<void>((resolve) => (finish = resolve)));
+    jest.advanceTimersByTime(FOREGROUND_MAX_MS + 100);
+    void asForeground(() => new Promise<void>(() => {})); // another request starts and stays open
+    finish();
+    await work;
+    expect(userIsBusy()).toBe(true); // the second one is still counted: nothing was released twice
   });
 });

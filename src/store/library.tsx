@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
 
 import { kindOfId, usableProviderId } from '../providers';
+import { parseStored, serializeState } from './persist';
 import type { Scheme } from '../theme';
 import type { Chapter, ContentKind, ContentRating, Manga, MangaType } from '../providers/types';
 import type { SyncedEntry } from '../sync/merge';
@@ -22,6 +23,10 @@ export { NOVEL_FONT_SIZES } from './reducer';
 export type { LibraryEntry, MangaLite, ReaderMode, ReadingStatus, Settings, UpdateResult } from './reducer';
 
 const STORAGE_KEY = 'shadowmoon:state:v1';
+/** Where a saved text that could not be read is kept, so it is never lost to an empty library. */
+const DAMAGED_KEY = 'shadowmoon:state:v1:damaged';
+/** Several changes in a short time are saved together. */
+const SAVE_DELAY_MS = 800;
 
 // ---------------------------------------------------------------------------
 // Context
@@ -64,10 +69,37 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     syncedUid: null,
   });
 
+  // Saving is switched off if the saved library could not be READ (not if there is none): saving then would replace it
+  // with an empty one. The app still works for this session, and signed-in readers get their library back from the account.
+  const canSave = useRef(true);
   useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY)
-      .then((raw) => dispatch({ type: 'hydrate', payload: raw ? JSON.parse(raw) : {} }))
-      .catch(() => dispatch({ type: 'hydrate', payload: {} }));
+    let alive = true;
+    const load = async (attempt: number) => {
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        if (!alive) return;
+        const result = parseStored(raw);
+        if (result.ok) {
+          dispatch({ type: 'hydrate', payload: result.payload });
+        } else {
+          // Damaged text: keep a copy before anything is saved over it.
+          await AsyncStorage.setItem(DAMAGED_KEY, raw ?? '').catch(() => {});
+          dispatch({ type: 'hydrate', payload: {} });
+        }
+      } catch {
+        if (!alive) return;
+        if (attempt < 1) {
+          setTimeout(() => void load(attempt + 1), 600); // one more try: reading can fail once for no lasting reason
+          return;
+        }
+        canSave.current = false;
+        dispatch({ type: 'hydrate', payload: {} });
+      }
+    };
+    void load(0);
+    return () => {
+      alive = false;
+    };
   }, []);
 
   // Persist (debounced) after every change once loaded.
@@ -79,9 +111,8 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       saveTimer.current = null;
-      const { hydrated, ...data } = state;
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
-    }, 400);
+      if (canSave.current) AsyncStorage.setItem(STORAGE_KEY, serializeState(state)).catch(() => {});
+    }, SAVE_DELAY_MS);
   }, [state]);
 
   // Leaving the app saves at once. A chapter finished a moment before closing the app (or the phone killing it) would
@@ -91,8 +122,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       if (next === 'active' || !latest.current.hydrated || !saveTimer.current) return;
       clearTimeout(saveTimer.current);
       saveTimer.current = null;
-      const { hydrated, ...data } = latest.current;
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
+      if (canSave.current) AsyncStorage.setItem(STORAGE_KEY, serializeState(latest.current)).catch(() => {});
     });
     return () => subscription.remove();
   }, []);

@@ -26,12 +26,14 @@ import {
   hasLargeImages,
   isReadable,
   kindOfId,
+  splitId,
   type Chapter,
 } from '../../providers';
 import { NovelReader } from '../../components/NovelReader';
 import { Button, ErrorView, Loading } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
 import { chapterKeyToMark } from '../../utils/chapters';
+import { note } from '../../store/diagnostics';
 import { holdForeground } from '../../utils/foreground';
 import { retryDelay, STALL_MS } from '../../utils/imageRetry';
 import { nextChapterStep, prefetchPages, prefetchPlan } from '../../utils/prefetch';
@@ -82,14 +84,20 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
 
   // The chapter list is only needed for Prev/Next. If it did not load, try once more by itself shortly after, and show a
   // button for the rest (before, Next just stayed greyed out and only restarting the app brought it back).
+  // (`refresh` is a new function on every render, so it is read through a ref: as an effect dependency it would clear the
+  // timer on the next render, and the retry would never happen.)
   const retriedChapters = useRef(false);
-  const reloadChapters = chaptersQ.refresh;
+  const reloadChapters = useRef(chaptersQ.refresh);
   useEffect(() => {
-    if (!chaptersQ.error || retriedChapters.current) return;
+    reloadChapters.current = chaptersQ.refresh;
+  });
+  const chaptersFailed = !!chaptersQ.error;
+  useEffect(() => {
+    if (!chaptersFailed || retriedChapters.current) return;
     retriedChapters.current = true;
-    const timer = setTimeout(reloadChapters, 4000);
+    const timer = setTimeout(() => reloadChapters.current(), 4000);
     return () => clearTimeout(timer);
-  }, [chaptersQ.error, reloadChapters]);
+  }, [chaptersFailed]);
 
   // The image server URL expires after a while; re-request it if images start failing.
   // Remember which chapter the refreshed pages belong to, so they are ignored automatically after navigating.
@@ -139,7 +147,8 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
   // Download the next few pages to disk while the current one is being read, so they are already there when the
   // reader scrolls to them. Near the end, also fetch the first pages of the next chapter.
   // Sources with very large pages download fewer at a time (nearest first) and look further ahead.
-  const plan = prefetchPlan(hasLargeImages(mangaId));
+  const largeImages = hasLargeImages(mangaId);
+  const plan = prefetchPlan(largeImages, dataSaver);
   useEffect(() => {
     prefetchPages(pages, page + 1, plan.ahead, plan.parallel);
   }, [pages, page, plan.ahead, plan.parallel]);
@@ -157,6 +166,15 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
       })
       .catch(() => {});
   }, [nextId, step, mangaId, dataSaver, plan.ahead, plan.parallel]);
+
+  // For Settings → Diagnostics: what was being read if the app closes on its own (the source, chapter, page and mode;
+  // running out of memory on very large pictures is the usual cause).
+  const sourceName = splitId(mangaId).provider.name;
+  const chapterNumber = chapter?.chapter ?? chapterKey ?? '?';
+  useEffect(() => {
+    if (pages.length === 0) return;
+    note(`reading ${sourceName}, chapter ${chapterNumber}, page ${Math.min(page + 1, pages.length)} of ${pages.length}, ${mode} mode${largeImages ? ', very large pictures' : ''}`);
+  }, [sourceName, chapterNumber, page, pages.length, mode, largeImages]);
 
   // Record "currently reading" as soon as we know which chapter this is.
   const opened = useRef<string | null>(null);
@@ -246,6 +264,7 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
           onPage={setPage}
           onImageError={refreshPages}
           footer={endCard}
+          huge={largeImages}
         />
       ) : (
         <PagedReader
@@ -308,7 +327,9 @@ function Reader({ chapterId, mangaId, chapterKey }: { chapterId: string; mangaId
 // Vertical (webtoon) reader
 // ---------------------------------------------------------------------------
 
-function VerticalReader({ pages, onTap, onPage, onImageError, footer }: {
+function VerticalReader({ pages, onTap, onPage, onImageError, footer, huge }: {
+  /** The source sends enormous pictures (up to 30,000 px tall): fewer of them are kept on screen at once. */
+  huge?: boolean;
   pages: string[];
   onTap: () => void;
   onPage: (i: number) => void;
@@ -354,9 +375,11 @@ function VerticalReader({ pages, onTap, onPage, onImageError, footer }: {
       viewabilityConfig={VIEWABILITY}
       // Each page can be several screens tall, so keep only a small window of them mounted (it was 9 screens' worth,
       // which with 40-90 MB pages meant several hundred MB of pictures at once).
-      initialNumToRender={2}
-      maxToRenderPerBatch={2}
-      windowSize={5}
+      // A source with enormous pictures (Manhwa18: 930 x 30,000 px, over 50 MB decoded each) keeps only the page on screen and
+      // its neighbours mounted; that is what ran the phone out of memory.
+      initialNumToRender={huge ? 1 : 2}
+      maxToRenderPerBatch={huge ? 1 : 2}
+      windowSize={huge ? 3 : 5}
       showsVerticalScrollIndicator={false}
     />
   );
@@ -380,6 +403,7 @@ function usePageLoading(onGiveUp: () => void) {
   }, []);
 
   const fail = useCallback(() => {
+    if (timer.current) return; // a retry is already on its way: one failure counts once (an error and the stall timer can both fire)
     const wait = retryDelay(failures.current);
     failures.current += 1;
     if (wait == null) {
@@ -387,8 +411,10 @@ function usePageLoading(onGiveUp: () => void) {
       onGiveUp();
       return;
     }
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setAttempt((a) => a + 1), wait);
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      setAttempt((a) => a + 1);
+    }, wait);
   }, [onGiveUp]);
 
   // A download that neither loads nor fails.
@@ -399,6 +425,8 @@ function usePageLoading(onGiveUp: () => void) {
   }, [attempt, loaded, failed, fail]);
 
   const retryNow = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
     failures.current = 0;
     setFailed(false);
     setLoaded(false);

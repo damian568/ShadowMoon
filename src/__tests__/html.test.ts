@@ -1,7 +1,7 @@
 import { parse } from 'node-html-parser';
 
 import { clearPageCache, getHtml, getHtmlText, imgUrl, parseReleaseDate, text } from '../providers/html';
-import { asForeground } from '../utils/foreground';
+import { FOREGROUND_MAX_MS, asForeground } from '../utils/foreground';
 import { REQUEST_TIMEOUT_MS } from '../utils/net';
 import { instantTimers, mockFetch } from './helpers';
 
@@ -122,7 +122,7 @@ describe('getHtmlText', () => {
     jest.restoreAllMocks();
     const delays: number[] = [];
     jest.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
-      if (ms !== REQUEST_TIMEOUT_MS) delays.push(ms ?? 0); // the request deadline is not a wait
+      if (ms !== REQUEST_TIMEOUT_MS && ms !== FOREGROUND_MAX_MS) delays.push(ms ?? 0); // deadlines are not waits
       fn();
       return 0;
     }) as unknown as typeof setTimeout);
@@ -146,7 +146,7 @@ describe('getHtmlText', () => {
     jest.restoreAllMocks();
     const delays: number[] = [];
     jest.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
-      if (ms !== REQUEST_TIMEOUT_MS) delays.push(ms ?? 0); // the request deadline is not a wait
+      if (ms !== REQUEST_TIMEOUT_MS && ms !== FOREGROUND_MAX_MS) delays.push(ms ?? 0); // deadlines are not waits
       fn();
       return 0;
     }) as unknown as typeof setTimeout);

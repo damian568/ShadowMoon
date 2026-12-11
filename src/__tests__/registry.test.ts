@@ -3,6 +3,7 @@
  * so these tests exercise only the registry's own logic: ids, multi-source search and type look-ups.
  */
 import {
+  _cacheSizes,
   _clearChapterCaches,
   DEFAULT_NOVEL_PROVIDER_ID,
   DEFAULT_PROVIDER_ID,
@@ -18,7 +19,9 @@ import {
   kindOfId,
   listProviders,
   makeId,
+  primeChapterCache,
   registerProvider,
+  releaseMemory,
   searchAll,
   searchManga,
   splitId,
@@ -696,5 +699,37 @@ describe('a chapter request that never ends', () => {
     void getChapterPages('mangaread:a', 'c3', false);
     pagesMock().mockImplementation(async () => ['p9']);
     await expect(getChapterPages('mangaread:a', 'c3', false, true)).resolves.toEqual(['p9']);
+  });
+});
+
+describe('releaseMemory', () => {
+  it('empties every cache, so everything is fetched again when needed', async () => {
+    primeChapterCache('mangaread:r1', 'en', []);
+    await getMangaCached('mangaread:r1');
+    expect(_cacheSizes().chapters + _cacheSizes().manga).toBeGreaterThan(0);
+    releaseMemory();
+    expect(_cacheSizes()).toEqual({ manga: 0, chapters: 0 });
+  });
+});
+
+describe('the title and chapter caches have a limit', () => {
+  it('keep at most 40 titles, so a big update check cannot fill the phone with chapter lists', async () => {
+    for (let i = 0; i < 70; i++) primeChapterCache(`mangaread:t${i}`, 'en', []);
+    expect(_cacheSizes().chapters).toBeLessThanOrEqual(40);
+    for (let i = 0; i < 70; i++) await getMangaCached(`mangaread:g${i}`);
+    expect(_cacheSizes().manga).toBeLessThanOrEqual(40);
+  });
+
+  it('drop the oldest first and keep the newest', async () => {
+    for (let i = 0; i < 45; i++) primeChapterCache(`mangaread:o${i}`, 'en', [{ key: String(i) } as never]);
+    // the newest is still there: asking for it does not call the source
+    const getChapters = provider('mangaread').getChapters as jest.Mock;
+    getChapters.mockClear();
+    const newest = await getChaptersCached({ id: 'mangaread:o44' } as Manga, 'en');
+    expect(newest).toEqual([{ key: '44' }]);
+    expect(getChapters).not.toHaveBeenCalled();
+    // the oldest was dropped: it is fetched again
+    await getChaptersCached({ id: 'mangaread:o0' } as Manga, 'en');
+    expect(getChapters).toHaveBeenCalledTimes(1);
   });
 });

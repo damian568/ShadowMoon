@@ -89,6 +89,9 @@ export default function LibraryScreen() {
     return filtered.sort(by[sort]);
   }, [all, filter, sort]);
 
+  // Only the titles on screen count: one picked and then hidden by another filter is not switched by surprise.
+  const picked = useMemo(() => list.filter((e) => selected.has(e.id)).map((e) => e.id), [list, selected]);
+
   const cycleSort = () => setSort((s) => SORTS[(SORTS.findIndex((x) => x.key === s) + 1) % SORTS.length].key);
 
   return (
@@ -135,6 +138,11 @@ export default function LibraryScreen() {
         keyExtractor={(e) => e.id}
         numColumns={COLUMNS}
         extraData={selected}
+        // A big library keeps only the cards near the screen alive (each holds a cover picture).
+        initialNumToRender={12}
+        maxToRenderPerBatch={9}
+        windowSize={7}
+        removeClippedSubviews
         renderItem={({ item }) => (
           <MangaCard
             manga={item}
@@ -142,7 +150,7 @@ export default function LibraryScreen() {
             subtitle={subtitleFor(item)}
             selecting={selecting}
             selected={selected.has(item.id)}
-            onToggle={() => toggle(item.id)}
+            onToggle={toggle}
           />
         )}
         columnWrapperStyle={{ gap: spacing.md, paddingHorizontal: spacing.lg }}
@@ -166,12 +174,12 @@ export default function LibraryScreen() {
       />
       {selecting && (
         <View style={styles.selectBar}>
-          <Text style={styles.selectCount}>{selected.size === 0 ? 'Tap titles to pick them' : `${selected.size} selected`}</Text>
+          <Text style={styles.selectCount}>{picked.length === 0 ? 'Tap titles to pick them' : `${picked.length} selected`}</Text>
           <Button
             label="Switch source"
             icon="swap-horizontal"
-            disabled={selected.size === 0}
-            onPress={() => router.push({ pathname: '/switch-source', params: { ids: JSON.stringify([...selected]) } })}
+            disabled={picked.length === 0}
+            onPress={() => router.push({ pathname: '/switch-source', params: { ids: JSON.stringify(picked) } })}
           />
         </View>
       )}

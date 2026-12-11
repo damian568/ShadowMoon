@@ -1,19 +1,50 @@
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { Image } from 'expo-image';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React from 'react';
-import { View } from 'react-native';
+import React, { useEffect } from 'react';
+import { AppState, View } from 'react-native';
 
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { UpdateOverlay } from '../components/UpdateOverlay';
 import { AppearanceProvider, useScheme } from '../store/appearance';
+import { releaseMemory } from '../providers';
 import { AuthProvider } from '../store/auth';
+import { installErrorHandlers, note, startDiagnostics } from '../store/diagnostics';
 import { LibraryProvider } from '../store/library';
 import { ProfilesProvider } from '../store/profiles';
 import { UpdatesProvider } from '../store/updates';
 import { SyncProvider } from '../sync/SyncProvider';
 import { colors } from '../theme';
 
+// Noted from the very start, so even an error while the app opens is recorded (see Settings → Diagnostics).
+installErrorHandlers();
+void startDiagnostics();
+
+/** Notes which screen is open, for Settings → Diagnostics. */
+function ScreenTracker() {
+  const pathname = usePathname();
+  useEffect(() => {
+    note(`screen ${pathname}`);
+  }, [pathname]);
+  return null;
+}
+
+/** When the phone says it is short of memory, let go of what can be fetched again (kept pages and decoded pictures). */
+function MemoryGuard() {
+  useEffect(() => {
+    const subscription = AppState.addEventListener('memoryWarning', () => {
+      note('the phone reported low memory');
+      releaseMemory();
+      void Image.clearMemoryCache();
+    });
+    return () => subscription.remove();
+  }, []);
+  return null;
+}
+
 export default function RootLayout() {
   return (
+    <ErrorBoundary>
     <AuthProvider>
       <LibraryProvider>
         <AppearanceProvider>
@@ -27,6 +58,7 @@ export default function RootLayout() {
         </AppearanceProvider>
       </LibraryProvider>
     </AuthProvider>
+    </ErrorBoundary>
   );
 }
 
@@ -66,6 +98,7 @@ function ThemedNavigator() {
             options={{ headerShown: false, animation: 'fade', gestureEnabled: true }}
           />
           <Stack.Screen name="profile" options={{ title: 'Account' }} />
+          <Stack.Screen name="diagnostics" options={{ title: 'Diagnostics' }} />
           <Stack.Screen name="switch-source" options={{ title: 'Switch source' }} />
           <Stack.Screen name="account-settings" options={{ title: 'Account settings' }} />
           <Stack.Screen name="profiles" options={{ title: 'Profiles' }} />
@@ -75,6 +108,8 @@ function ThemedNavigator() {
         </Stack>
         {/* When a new version is found at start-up, this covers the app with a download screen and a progress bar. */}
         <UpdateOverlay />
+        <ScreenTracker />
+        <MemoryGuard />
       </ThemeProvider>
     </View>
   );

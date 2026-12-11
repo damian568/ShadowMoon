@@ -50,6 +50,10 @@ export default function UpdatesScreen() {
       sections={sections}
       keyExtractor={(e) => e.id}
       stickySectionHeadersEnabled={false}
+      initialNumToRender={10}
+      maxToRenderPerBatch={8}
+      windowSize={7}
+      removeClippedSubviews
       contentContainerStyle={{ paddingBottom: spacing.xl, flexGrow: 1 }}
       refreshControl={<RefreshControl refreshing={false} onRefresh={checkNow} tintColor={colors.accent} />}
       ListHeaderComponent={

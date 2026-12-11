@@ -17,15 +17,30 @@ const POLL_MS = 250;
 let inFlight = 0;
 let lastAt = 0;
 
+/** Something the user waits for is not counted as busy for longer than this, even if it never ends. */
+export const FOREGROUND_MAX_MS = 90_000;
+
 /** Run something the user is waiting for. */
 export async function asForeground<T>(work: () => Promise<T>): Promise<T> {
   inFlight++;
   lastAt = Date.now();
+  const start = Date.now();
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    inFlight--;
+    lastAt = Date.now();
+  };
+  // Safety: a request that never ends must not keep the user "busy" (and the update check waiting) for ever.
+  const safety = setTimeout(() => {
+    if (Date.now() - start >= FOREGROUND_MAX_MS - 100) release();
+  }, FOREGROUND_MAX_MS);
   try {
     return await work();
   } finally {
-    inFlight--;
-    lastAt = Date.now();
+    clearTimeout(safety);
+    release();
   }
 }
 

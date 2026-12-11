@@ -26,7 +26,8 @@ function MangaCardBase({ manga, width, subtitle, selecting, selected, onToggle }
   /** In the Library's select mode: tapping picks the title instead of opening it. */
   selecting?: boolean;
   selected?: boolean;
-  onToggle?: () => void;
+  /** Called with the title's id. One function for all cards, so picking one card does not redraw the others. */
+  onToggle?: (id: string) => void;
 }) {
   useScheme();
   const entry = useEntry(manga.id);
@@ -38,8 +39,8 @@ function MangaCardBase({ manga, width, subtitle, selecting, selected, onToggle }
 
   return (
     <Pressable
-      onPress={() => (selecting ? onToggle?.() : router.push({ pathname: '/manga/[id]', params: { id: manga.id } }))}
-      onLongPress={() => (selecting ? onToggle?.() : showTitleActions(manga.title))}
+      onPress={() => (selecting ? onToggle?.(manga.id) : router.push({ pathname: '/manga/[id]', params: { id: manga.id } }))}
+      onLongPress={() => (selecting ? onToggle?.(manga.id) : showTitleActions(manga.title))}
       style={({ pressed }) => [{ width, opacity: pressed ? 0.8 : 1 }]}
     >
       <View style={[styles.cover, { width, height }]}>
