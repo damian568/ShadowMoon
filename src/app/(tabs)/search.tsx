@@ -26,6 +26,9 @@ import {
   type MultiSearchState,
   type SortOrder,
 } from '../../providers';
+import { ANIME_STATUS_FILTERS, FORMAT_LABELS } from '../../providers/anilistAnime';
+import { countFilters, type TitleFilters } from '../../providers/types';
+import { AnimeFilterSheet } from '../../components/anime/FilterSheet';
 import { externalSites } from '../../providers/external';
 import { MangaCard } from '../../components/MangaCard';
 import { Chip, EmptyState, ErrorView, SourceIcon } from '../../components/ui';
@@ -75,6 +78,10 @@ export default function SearchScreen() {
   const [debounced, setDebounced] = useState('');
   const [type, setType] = useState<MangaType | 'all'>('all');
   const [order, setOrder] = useState<SortOrder>('followedCount');
+  // Anime: genres, format, airing status and year (see src/components/anime/FilterSheet.tsx).
+  const [filters, setFilters] = useState<TitleFilters>({});
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterCount = anime ? countFilters(filters) : 0;
   const [items, setItems] = useState<Manga[]>([]);
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
@@ -150,6 +157,7 @@ export default function SearchScreen() {
           ratings: contentRatings(settings),
           limit: PAGE,
           kind: settings.contentKind,
+          filters: filterCount > 0 ? filters : undefined,
         };
         let pageItems: Manga[];
         if (source === 'all' && debounced) {
@@ -194,7 +202,7 @@ export default function SearchScreen() {
         }
       }
     },
-    [debounced, type, order, settings, source, comics],
+    [debounced, type, order, settings, source, comics, filters, filterCount],
   );
 
   // Start (or restart) the search whenever a filter changes. It begins on the next tick, so the loading state
@@ -245,6 +253,20 @@ export default function SearchScreen() {
                 color={colors.moon}
                 onPress={() => setSource(p.id)}
               />
+            ))}
+          </ScrollView>
+        )}
+        {anime && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chips, { paddingBottom: 0 }]}>
+            <Chip
+              label={filterCount > 0 ? `Filters (${filterCount})` : 'Filters'}
+              icon="options-outline"
+              active={filterCount > 0}
+              onPress={() => setFilterOpen(true)}
+            />
+            {/* Each chosen filter, tap to remove it. */}
+            {filterLabels(filters).map((f) => (
+              <Chip key={f.key} label={`${f.label}  ✕`} active color={colors.moon} onPress={() => setFilters((cur) => f.remove(cur))} />
             ))}
           </ScrollView>
         )}
@@ -344,13 +366,41 @@ export default function SearchScreen() {
             ) : undefined
           }
           ListEmptyComponent={
-            <EmptyState icon="planet-outline" title="Nothing found" message="Try a different title or remove filters." />
+            <EmptyState
+              icon="planet-outline"
+              title="Nothing found"
+              message={filterCount > 0 ? 'No anime matches every filter. Try removing one.' : 'Try a different title or remove filters.'}
+            />
           }
           ListFooterComponent={loadingMore ? <ActivityIndicator color={colors.accent} style={{ margin: spacing.lg }} /> : undefined}
         />
       )}
+      {filterOpen && (
+        <AnimeFilterSheet
+          visible
+          value={filters}
+          showMature={settings.showMature}
+          onClose={() => setFilterOpen(false)}
+          onApply={(f) => {
+            setFilters(f);
+            setFilterOpen(false);
+          }}
+        />
+      )}
     </View>
   );
+}
+
+/** The chosen anime filters as removable chips. */
+function filterLabels(f: TitleFilters): { key: string; label: string; remove: (cur: TitleFilters) => TitleFilters }[] {
+  const out: { key: string; label: string; remove: (cur: TitleFilters) => TitleFilters }[] = [];
+  for (const g of f.genres ?? []) {
+    out.push({ key: `g-${g}`, label: g, remove: (cur) => ({ ...cur, genres: cur.genres?.filter((x) => x !== g).length ? cur.genres.filter((x) => x !== g) : undefined }) });
+  }
+  if (f.format) out.push({ key: 'format', label: FORMAT_LABELS[f.format] ?? f.format, remove: (cur) => ({ ...cur, format: undefined }) });
+  if (f.status) out.push({ key: 'status', label: ANIME_STATUS_FILTERS.find((x) => x.key === f.status)?.label ?? f.status, remove: (cur) => ({ ...cur, status: undefined }) });
+  if (f.year) out.push({ key: 'year', label: String(f.year), remove: (cur) => ({ ...cur, year: undefined }) });
+  return out;
 }
 
 const styles = themedStyles(() => StyleSheet.create({
