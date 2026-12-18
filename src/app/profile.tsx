@@ -8,10 +8,10 @@ import { PictureSheet } from '../components/PictureSheet';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { Loading } from '../components/ui';
 import { useAuth } from '../store/auth';
-import { useLibraryList, useStableCallback, type LibraryEntry } from '../store/library';
+import { useLibraryList, useSettings, useStableCallback, type LibraryEntry } from '../store/library';
 import { useProfiles } from '../store/profiles';
 import { useScheme } from '../store/appearance';
-import { colors, radius, spacing, statusColors, themedStyles } from '../theme';
+import { colors, radius, spacing, statusColors, statusLabelFor, themedStyles } from '../theme';
 import { nicknameFor } from '../utils/auth';
 
 export default function ProfileScreen() {
@@ -83,13 +83,18 @@ function LibraryOverview({ profileName }: { profileName: string }) {
   const reading = useLibraryList('reading');
   const done = useLibraryList('completed');
   const later = useLibraryList('later');
+  const dropped = useLibraryList('dropped');
   const favourites = useLibraryList('favorite');
+  const [settings] = useSettings();
+  const kind = settings.contentKind;
+  const anime = kind === 'anime';
 
   const chaptersRead = all.reduce((total, e) => total + e.readChapters.length, 0);
   const rows: { key: string; title: string; color: string; items: LibraryEntry[] }[] = [
-    { key: 'reading', title: 'Reading', color: statusColors.reading, items: reading },
-    { key: 'completed', title: 'Done', color: statusColors.completed, items: done },
-    { key: 'later', title: 'For later', color: statusColors.later, items: later },
+    { key: 'reading', title: statusLabelFor('reading', kind), color: statusColors.reading, items: reading },
+    { key: 'completed', title: statusLabelFor('completed', kind), color: statusColors.completed, items: done },
+    { key: 'later', title: statusLabelFor('later', kind), color: statusColors.later, items: later },
+    { key: 'dropped', title: statusLabelFor('dropped', kind), color: statusColors.dropped, items: dropped },
     { key: 'favorite', title: 'Favourites', color: colors.favorite, items: favourites },
   ].filter((r) => r.items.length > 0);
 
@@ -98,13 +103,15 @@ function LibraryOverview({ profileName }: { profileName: string }) {
       <Text style={styles.sectionTitle}>{`Library of ${profileName}`}</Text>
       <View style={styles.stats}>
         <Stat value={all.length} label="Titles" />
-        <Stat value={done.length} label="Done" />
-        <Stat value={chaptersRead} label="Chapters read" />
+        <Stat value={done.length} label={statusLabelFor('completed', kind)} />
+        <Stat value={chaptersRead} label={anime ? 'Episodes watched' : 'Chapters read'} />
       </View>
 
       {rows.length === 0 ? (
         <Text style={styles.hint}>
-          Titles you favourite or start reading will show up here, grouped by Reading, Done and For later.
+          {anime
+            ? 'Anime you favourite or start watching will show up here, grouped by Watching, Completed, Planned and Dropped.'
+            : 'Titles you favourite or start reading will show up here, grouped by Reading, Done and For later.'}
         </Text>
       ) : (
         rows.map((row) => (

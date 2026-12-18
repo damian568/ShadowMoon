@@ -70,7 +70,7 @@ describe('mergeSettings', () => {
 
   it('restores every setting on a phone that was reset to defaults', () => {
     const cloud = remote(
-      { contentKind: 'novel', provider: 'mangaread', language: 'es', dataSaver: true, readerMode: 'paged', showMature: true, novelFontSize: 22, autoUpdateMinutes: 0, novelProvider: 'novelbin' },
+      { contentKind: 'novel', provider: 'mangaread', language: 'es', dataSaver: true, readerMode: 'paged', showMature: true, novelFontSize: 22, autoUpdateMinutes: 0, novelProvider: 'novelbin', saveSourceManga: false },
       Object.fromEntries(SYNCED_SETTING_KEYS.map((k) => [k, 50])),
     );
     const merged = mergeSettings(DEFAULT_SETTINGS, cloud, DEFAULT_SETTINGS, 99);

@@ -232,7 +232,7 @@ async function search(opts: SearchOptions): Promise<Page<Manga>> {
     contentRating: opts.ratings,
     availableTranslatedLanguage: [opts.language],
     hasAvailableChapters: 'true',
-    originalLanguage: opts.type && opts.type !== 'all' && opts.type !== 'other' && opts.type !== 'novel' ? LANGS_BY_TYPE[opts.type] : undefined,
+    originalLanguage: opts.type && opts.type !== 'all' && opts.type !== 'other' && opts.type !== 'novel' && opts.type !== 'anime' ? LANGS_BY_TYPE[opts.type] : undefined,
     [`order[${order}]`]: 'desc',
   });
   return { items: res.data.map(mapManga), total: res.total, offset, limit };
