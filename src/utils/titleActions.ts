@@ -3,6 +3,14 @@ import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { Alert } from 'react-native';
 
+import { isAnimeId } from '../providers/types';
+
+/** Open a title's page: the anime page for an anime, the title page with its chapters for everything else. */
+export function openTitle(id: string) {
+  if (isAnimeId(id)) router.push({ pathname: '/anime/[id]', params: { id } });
+  else router.push({ pathname: '/manga/[id]', params: { id } });
+}
+
 /** Open the Search tab with the title already typed in (searches every source). */
 export function searchInApp(title: string) {
   // `n` makes every request unique, so searching the same title twice still reruns the search.

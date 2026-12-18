@@ -5,20 +5,32 @@ import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions,
 
 import { MangaCard } from '../../components/MangaCard';
 import { Button, Chip, EmptyState } from '../../components/ui';
-import { progressOf, useKindLibrary, type LibraryEntry, type ReadingStatus } from '../../store/library';
+import { progressOf, useKindLibrary, useSettings, type LibraryEntry, type ReadingStatus } from '../../store/library';
 import { useScheme } from '../../store/appearance';
-import { colors, radius, spacing, statusColors, themedStyles } from '../../theme';
+import { animeStatusLabels, colors, radius, spacing, statusColors, themedStyles } from '../../theme';
 
 type Filter = 'all' | 'favorite' | ReadingStatus;
 type Sort = 'recent' | 'title' | 'progress' | 'added';
 
-// A function, so the colours are read from the live palette each time (they change with Dark/Light).
-const filters = (): { key: Filter; label: string; icon: React.ComponentProps<typeof Ionicons>['name']; color: string }[] => [
+type FilterChip = { key: Filter; label: string; icon: React.ComponentProps<typeof Ionicons>['name']; color: string };
+
+// Functions, so the colours are read from the live palette each time (they change with Dark/Light).
+const filters = (): FilterChip[] => [
   { key: 'all', label: 'All', icon: 'albums', color: colors.accent },
   { key: 'favorite', label: 'Favourites', icon: 'heart', color: colors.favorite },
   { key: 'reading', label: 'Reading', icon: 'book', color: statusColors.reading },
   { key: 'completed', label: 'Done', icon: 'checkmark-done', color: statusColors.completed },
   { key: 'later', label: 'For later', icon: 'bookmark', color: statusColors.later },
+];
+
+/** Anime: Watching, Planned, Completed and Dropped. */
+const animeFilters = (): FilterChip[] => [
+  { key: 'all', label: 'All', icon: 'albums', color: colors.accent },
+  { key: 'favorite', label: 'Favourites', icon: 'heart', color: colors.favorite },
+  { key: 'reading', label: animeStatusLabels.reading, icon: 'play-circle', color: statusColors.reading },
+  { key: 'later', label: animeStatusLabels.later, icon: 'bookmark', color: statusColors.later },
+  { key: 'completed', label: animeStatusLabels.completed, icon: 'checkmark-done', color: statusColors.completed },
+  { key: 'dropped', label: animeStatusLabels.dropped, icon: 'close-circle', color: statusColors.dropped },
 ];
 
 const SORTS: { key: Sort; label: string }[] = [
@@ -33,6 +45,8 @@ const COLUMNS = 3;
 export default function LibraryScreen() {
   useScheme();
   const all = useKindLibrary();
+  const [settings] = useSettings();
+  const anime = settings.contentKind === 'anime';
   const { width } = useWindowDimensions();
   const cardWidth = Math.floor((width - spacing.lg * 2 - spacing.md * (COLUMNS - 1)) / COLUMNS);
   const [filter, setFilter] = useState<Filter>('all');
@@ -57,7 +71,7 @@ export default function LibraryScreen() {
   useFocusEffect(useCallback(() => stopSelecting, [stopSelecting]));
 
   const counts = useMemo(() => {
-    const c: Record<Filter, number> = { all: all.length, favorite: 0, reading: 0, completed: 0, later: 0 };
+    const c: Record<Filter, number> = { all: all.length, favorite: 0, reading: 0, completed: 0, later: 0, dropped: 0 };
     for (const e of all) {
       if (e.favorite) c.favorite++;
       if (e.status) c[e.status]++;
@@ -99,14 +113,14 @@ export default function LibraryScreen() {
       <View style={styles.statsCard}>
         <Stat value={String(all.length)} label="Titles" />
         <View style={styles.divider} />
-        <Stat value={stats.read.toLocaleString()} label="Chapters read" />
+        <Stat value={stats.read.toLocaleString()} label={anime ? 'Episodes watched' : 'Chapters read'} />
         <View style={styles.divider} />
         <Stat value={`${stats.percent}%`} label="Overall" />
       </View>
 
       <View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-          {filters().map((f) => (
+          {(anime ? animeFilters() : filters()).map((f) => (
             <Chip
               key={f.key}
               label={f.label}
@@ -125,7 +139,8 @@ export default function LibraryScreen() {
           <Ionicons name="swap-vertical" size={16} color={colors.textMuted} />
           <Text style={styles.sortText}>{SORTS.find((s) => s.key === sort)?.label}</Text>
         </Pressable>
-        {all.length > 0 && (
+        {/* Anime has one source, so there is nothing to switch to. */}
+        {all.length > 0 && !anime && (
           <Pressable onPress={() => (selecting ? stopSelecting() : setSelecting(true))} style={styles.sortRow} hitSlop={8} accessibilityLabel={selecting ? 'Cancel selecting' : 'Select titles'}>
             <Ionicons name={selecting ? 'close-circle-outline' : 'checkmark-circle-outline'} size={18} color={colors.accent} />
             <Text style={[styles.sortText, { color: colors.accent }]}>{selecting ? 'Cancel' : 'Select'}</Text>
@@ -147,7 +162,7 @@ export default function LibraryScreen() {
           <MangaCard
             manga={item}
             width={cardWidth}
-            subtitle={subtitleFor(item)}
+            subtitle={subtitleFor(item, anime)}
             selecting={selecting}
             selected={selected.has(item.id)}
             onToggle={toggle}
@@ -162,7 +177,9 @@ export default function LibraryScreen() {
             message={
               all.length
                 ? 'Titles you mark with this status will show up here.'
-                : 'Open any title and tap ♥ Favourite, Reading, Done or For later to add it.'
+                : anime
+                  ? 'Open any anime and tap ♥ Favourite, Watching, Planned, Completed or Dropped to add it.'
+                  : 'Open any title and tap ♥ Favourite, Reading, Done or For later to add it.'
             }
             action={
               all.length ? null : (
@@ -187,8 +204,12 @@ export default function LibraryScreen() {
   );
 }
 
-function subtitleFor(e: LibraryEntry): string {
+function subtitleFor(e: LibraryEntry, anime: boolean): string {
   const { percent, read, total } = progressOf(e);
+  if (anime) {
+    if (read === 0) return total > 0 ? `${total} episodes` : 'Not started';
+    return total > 0 ? `Ep ${read}/${total} · ${percent}%` : `${read} watched`;
+  }
   if (total === 0) return read > 0 ? `${read} read` : 'Not started';
   if (read === 0) return `${total} chapters`;
   return `${percent}% · ${read}/${total}`;

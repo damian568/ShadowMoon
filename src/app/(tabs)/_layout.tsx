@@ -3,7 +3,7 @@ import { Tabs } from 'expo-router/js-tabs';
 import React from 'react';
 import type { ColorValue } from 'react-native';
 
-import { useTotalNew } from '../../store/library';
+import { useSettings, useTotalNew } from '../../store/library';
 import { useScheme } from '../../store/appearance';
 import { colors } from '../../theme';
 
@@ -19,6 +19,10 @@ function icon(active: IconName, inactive: IconName) {
 export default function TabsLayout() {
   useScheme();
   const totalNew = useTotalNew();
+  const [settings] = useSettings();
+  // Anime has a Calendar (when episodes come out) instead of the Updates tab; its badge counts new episodes.
+  const anime = settings.contentKind === 'anime';
+  const badge = totalNew > 0 ? (totalNew > 99 ? '99+' : totalNew) : undefined;
   return (
     <Tabs
       screenOptions={{
@@ -39,8 +43,19 @@ export default function TabsLayout() {
         name="updates"
         options={{
           title: 'Updates',
+          href: anime ? null : undefined,
           tabBarIcon: icon('notifications', 'notifications-outline'),
-          tabBarBadge: totalNew > 0 ? (totalNew > 99 ? '99+' : totalNew) : undefined,
+          tabBarBadge: badge,
+          tabBarBadgeStyle: { backgroundColor: colors.danger, color: '#fff' },
+        }}
+      />
+      <Tabs.Screen
+        name="calendar"
+        options={{
+          title: 'Calendar',
+          href: anime ? undefined : null,
+          tabBarIcon: icon('calendar', 'calendar-outline'),
+          tabBarBadge: badge,
           tabBarBadgeStyle: { backgroundColor: colors.danger, color: '#fff' },
         }}
       />

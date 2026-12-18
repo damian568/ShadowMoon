@@ -6,6 +6,7 @@ import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, Sty
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { clearPageCache, getProvider, searchManga, type Manga, type MangaType, type SortOrder } from '../../providers';
+import { AnimeDiscover } from '../../components/anime/AnimeDiscover';
 import { MangaCard } from '../../components/MangaCard';
 import { ProgressBar, SectionHeader } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
@@ -29,6 +30,12 @@ const NOVEL_SECTIONS: typeof SECTIONS = [
 ];
 
 export default function DiscoverScreen() {
+  const [settings] = useSettings();
+  return settings.contentKind === 'anime' ? <AnimeDiscover /> : <ComicDiscover />;
+}
+
+/** Discover for manga and light novels. */
+function ComicDiscover() {
   useScheme();
   const insets = useSafeAreaInsets();
   const [settings] = useSettings();

@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, Stack, useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -23,6 +23,7 @@ import {
   getChaptersCached,
   getMangaCached,
   getStats,
+  isAnimeId,
   isReadable,
   splitId,
   type Chapter,
@@ -54,8 +55,14 @@ const STATUS_BUTTONS: { key: ReadingStatus; icon: React.ComponentProps<typeof Io
 const tap = () => Haptics.selectionAsync().catch(() => {});
 
 export default function MangaScreen() {
-  useScheme();
   const { id } = useLocalSearchParams<{ id: string }>();
+  // An anime has its own page (episodes, airing times, where to watch).
+  if (isAnimeId(id)) return <Redirect href={{ pathname: '/anime/[id]', params: { id } }} />;
+  return <TitleScreen id={id} />;
+}
+
+function TitleScreen({ id }: { id: string }) {
+  useScheme();
   const insets = useSafeAreaInsets();
   const lib = useLibrary();
   const entry = useEntry(id);
