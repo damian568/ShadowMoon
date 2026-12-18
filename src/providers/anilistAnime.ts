@@ -110,6 +110,11 @@ export interface RawRelated {
   synonyms?: string[] | null;
   coverImage?: { large?: string | null } | null;
   countryOfOrigin?: string | null;
+  status?: AiringStatus | null;
+  episodes?: number | null;
+  seasonYear?: number | null;
+  startDate?: FuzzyDate | null;
+  isAdult?: boolean | null;
 }
 
 /** What lists need (search, Discover, the update check). */
@@ -117,6 +122,10 @@ const LIST_FIELDS = `
   id title { romaji english native } synonyms coverImage { extraLarge large } format status episodes
   season seasonYear startDate { year month day } averageScore popularity genres isAdult updatedAt
   nextAiringEpisode { airingAt episode }`;
+
+/** What a related title needs (its source manga, the other seasons). */
+const RELATED_FIELDS = `id type format title { romaji english native } synonyms coverImage { large } countryOfOrigin
+  status episodes seasonYear startDate { year month day } isAdult`;
 
 /** Everything the anime page shows. */
 const DETAIL_FIELDS = `${LIST_FIELDS}
@@ -126,11 +135,22 @@ const DETAIL_FIELDS = `${LIST_FIELDS}
   externalLinks { site url type color icon language }
   streamingEpisodes { title url site thumbnail }
   airingSchedule(perPage: 50) { nodes { airingAt episode } }
-  relations { edges { relationType(version: 2) node { id type format title { romaji english native } synonyms coverImage { large } countryOfOrigin } } }`;
+  relations { edges { relationType(version: 2) node { ${RELATED_FIELDS} } } }`;
 
 // ---------------------------------------------------------------------------
 // Converting
 // ---------------------------------------------------------------------------
+
+/** AniList's formats, as shown in the app. */
+export const FORMAT_LABELS: Record<string, string> = {
+  TV: 'TV',
+  TV_SHORT: 'TV short',
+  MOVIE: 'Movie',
+  SPECIAL: 'Special',
+  OVA: 'OVA',
+  ONA: 'ONA',
+  MUSIC: 'Music',
+};
 
 const PUB_STATUS: Record<AiringStatus, string> = {
   RELEASING: 'ongoing',
@@ -385,6 +405,119 @@ const SORTS: Partial<Record<SortOrder, AnimeSort>> = {
 };
 
 // ---------------------------------------------------------------------------
+// The other seasons
+// ---------------------------------------------------------------------------
+
+/** One anime of the same series (a season, a movie, …). */
+export interface SeasonItem {
+  /** App-wide id. */
+  id: string;
+  title: string;
+  coverUrl: string;
+  format: string | null;
+  status: AiringStatus | null;
+  episodes: number | null;
+  year: number | null;
+  startDate: FuzzyDate | null;
+  isAdult: boolean;
+}
+
+/** The links that lead from one season to the next. */
+const CHAIN = new Set(['PREQUEL', 'SEQUEL']);
+/** Other anime of the same story shown under "Related" (not a season of their own line). */
+const RELATED = new Set(['SIDE_STORY', 'SPIN_OFF', 'ALTERNATIVE', 'PARENT', 'SUMMARY']);
+
+export function seasonItemOf(n: RawRelated): SeasonItem {
+  return {
+    id: globalId(n.id),
+    title: titleOf(n),
+    coverUrl: n.coverImage?.large ?? '',
+    format: n.format ?? null,
+    status: n.status ?? null,
+    episodes: n.episodes ?? null,
+    year: n.seasonYear ?? n.startDate?.year ?? null,
+    startDate: n.startDate ?? null,
+    isAdult: !!n.isAdult,
+  };
+}
+
+/** The anime next to this one in its series (the one before and the one after). */
+export function chainNeighbours(a: Pick<RawAnime, 'relations'>): RawRelated[] {
+  return (a.relations?.edges ?? [])
+    .filter((e) => e.node?.type === 'ANIME' && CHAIN.has(e.relationType ?? ''))
+    .map((e) => e.node!);
+}
+
+/** Spin-offs, side stories and other versions directly linked to this anime. */
+export function relatedAnimeOf(a: Pick<RawAnime, 'relations'>): { relation: string; item: SeasonItem }[] {
+  return (a.relations?.edges ?? [])
+    .filter((e) => e.node?.type === 'ANIME' && RELATED.has(e.relationType ?? ''))
+    .map((e) => ({ relation: e.relationType!, item: seasonItemOf(e.node!) }));
+}
+
+const dateKey = (d: FuzzyDate | null) => (d?.year ? d.year * 10000 + (d.month ?? 12) * 100 + (d.day ?? 31) : Number.MAX_SAFE_INTEGER);
+
+/** In the order they came out; one with no date yet (announced) goes last. */
+export function orderSeasons(items: SeasonItem[]): SeasonItem[] {
+  return [...items].sort((a, b) => dateKey(a.startDate) - dateKey(b.startDate) || anilistNumber(a.id) - anilistNumber(b.id));
+}
+
+/** A long series is walked this many steps at most, so one with dozens of entries cannot run on and on. */
+const MAX_SEASON_ROUNDS = 8;
+const MAX_SEASONS = 40;
+const SERIES_TTL = 30 * 60 * 1000;
+const seriesCache = new Map<number, { at: number; value: Promise<SeasonItem[]> }>();
+
+/**
+ * Every season of an anime's series, in release order (this anime included): its sequels and prequels, and theirs,
+ * and so on. AniList only links each anime to its neighbours, so the series is walked one step at a time, asking for
+ * all the newly found anime at once in each step.
+ */
+export function getSeasons(details: Pick<AnimeDetails, 'raw'>): Promise<SeasonItem[]> {
+  const start = details.raw;
+  const hit = seriesCache.get(start.id);
+  if (hit && Date.now() - hit.at < SERIES_TTL) return hit.value;
+  const value = (async () => {
+    const found = new Map<number, SeasonItem>([[start.id, seasonItemOf(start as RawRelated)]]);
+    let frontier: number[] = [];
+    for (const n of chainNeighbours(start)) {
+      if (!found.has(n.id)) {
+        found.set(n.id, seasonItemOf(n));
+        frontier.push(n.id);
+      }
+    }
+    for (let round = 0; round < MAX_SEASON_ROUNDS && frontier.length > 0 && found.size < MAX_SEASONS; round++) {
+      const data = await post<{ Page: { media: RawAnime[] } }>(
+        `query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: ANIME) { id relations { edges { relationType(version: 2) node { ${RELATED_FIELDS} } } } } } }`,
+        { ids: frontier },
+      );
+      const next: number[] = [];
+      for (const m of data.Page.media) {
+        for (const n of chainNeighbours(m)) {
+          if (!found.has(n.id) && found.size < MAX_SEASONS) {
+            found.set(n.id, seasonItemOf(n));
+            next.push(n.id);
+          }
+        }
+      }
+      frontier = next;
+    }
+    return orderSeasons([...found.values()]);
+  })();
+  // Every anime of the series shares the answer, so opening another season asks nothing again.
+  value.then(
+    (items) => {
+      for (const item of items) seriesCache.set(anilistNumber(item.id), { at: Date.now(), value });
+    },
+    () => {
+      if (seriesCache.get(start.id)?.value === value) seriesCache.delete(start.id);
+    },
+  );
+  seriesCache.set(start.id, { at: Date.now(), value });
+  return value;
+}
+
+// ---------------------------------------------------------------------------
 // The weekly calendar
 // ---------------------------------------------------------------------------
 
@@ -512,6 +645,7 @@ export const anilistAnimeProvider: Provider = {
 /** For tests: forget kept details and the request line. */
 export function _resetAnimeApi() {
   detailCache.clear();
+  seriesCache.clear();
   line = Promise.resolve();
   lastAt = 0;
 }
