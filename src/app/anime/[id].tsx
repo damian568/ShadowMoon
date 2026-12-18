@@ -14,9 +14,10 @@ import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleShe
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { DaySheet, MenuSheet, ResumeSheet, type MenuAction } from '../../components/anime/EditSheets';
+import { SeasonsCard } from '../../components/anime/SeasonsCard';
 import { Button, Chip, ErrorView, Loading, ProgressBar, SourceIcon } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
-import { getAnimeDetails, type AnimeDetails, type SourceManga, type StreamLink } from '../../providers/anilistAnime';
+import { FORMAT_LABELS, getAnimeDetails, type AnimeDetails, type SourceManga, type StreamLink } from '../../providers/anilistAnime';
 import type { Chapter } from '../../providers/types';
 import { useScheme } from '../../store/appearance';
 import { progressOf, toLite, useEntry, useLibrary, type LibraryEntry, type MangaLite, type ReadingStatus } from '../../store/library';
@@ -41,7 +42,6 @@ const AIRING: Record<string, { label: string; color: () => string }> = {
   HIATUS: { label: 'On break', color: () => colors.warning },
 };
 
-const FORMATS: Record<string, string> = { TV: 'TV', TV_SHORT: 'TV short', MOVIE: 'Movie', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA', MUSIC: 'Music' };
 
 const tap = () => Haptics.selectionAsync().catch(() => {});
 const episodeNumber = (key: string) => Number(key.replace(/^ep-/, ''));
@@ -214,7 +214,7 @@ export default function AnimeScreen() {
         <Image source={d.manga.coverUrlLarge || undefined} style={styles.cover} contentFit="cover" transition={200} />
         <View style={{ flex: 1, justifyContent: 'flex-end' }}>
           <View style={styles.pills}>
-            <Pill label={FORMATS[raw.format ?? ''] ?? 'Anime'} color={typeColors.anime} />
+            <Pill label={FORMAT_LABELS[raw.format ?? ''] ?? 'Anime'} color={typeColors.anime} />
             <Pill label={airing.label} color={airing.color()} />
           </View>
           <Pressable onLongPress={() => showTitleActions(d.manga.title)}>
@@ -315,6 +315,8 @@ export default function AnimeScreen() {
           </>
         ) : null}
       </View>
+
+      <SeasonsCard details={d} />
 
       {/* Your days */}
       <View style={styles.card}>
