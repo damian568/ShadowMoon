@@ -162,6 +162,7 @@ export type Action =
   | { type: 'mergeSettings'; remote: RemoteSettings | null; now: number }
   | { type: 'setResume'; manga: MangaLite; key: string | null; seconds: number; now: number }
   | { type: 'setWatchDates'; manga: MangaLite; startedOn: string | null; finishedOn: string | null; now: number }
+  | { type: 'setSeasonWatched'; manga: MangaLite; keys: string[]; watched: boolean; now: number }
   | { type: 'resetAll' }
   | { type: 'reset' };
 
@@ -425,6 +426,31 @@ function baseReducer(state: State, action: Action): State {
     }
 
     // Anime: the start and finish days, set by hand.
+    // Anime: a whole season ticked as already watched (or unticked) from the Seasons list. Watched: every episode is
+    // marked and it is Completed (Watching while it still airs). Not watched: its episodes and its list are cleared.
+    // Your start and finish days are not filled in: you watched it some time before, not today.
+    case 'setSeasonWatched': {
+      const { now } = action;
+      return withEntry(state, action.manga, (e) => {
+        const log = readLogOf(e);
+        const set = new Set(e.readChapters);
+        for (const k of action.keys) {
+          log[k] = action.watched ? now : -now;
+          if (action.watched) set.add(k);
+          else set.delete(k);
+        }
+        const status: ReadingStatus | null = action.watched ? (isFinished(e, set.size) ? 'completed' : 'reading') : null;
+        return {
+          ...e,
+          readChapters: [...set],
+          readLog: log,
+          ...withStatus(e, status, now),
+          resume: action.watched && e.resume?.key ? { key: null, seconds: 0, at: now } : e.resume,
+          updatedAt: now,
+        };
+      });
+    }
+
     case 'setWatchDates':
       return withEntry(state, action.manga, (e) => ({
         ...e,

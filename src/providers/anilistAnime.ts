@@ -486,6 +486,26 @@ export function orderSeasons(items: SeasonItem[]): SeasonItem[] {
   return [...items].sort((a, b) => dateKey(a.startDate) - dateKey(b.startDate) || anilistNumber(a.id) - anilistNumber(b.id));
 }
 
+/**
+ * What ticking a season as watched marks: its episodes ("ep-1" … "ep-12") and the title to save. A finished season's
+ * episodes are known from the list; for one still airing (or with no count) its page is asked how many are out.
+ * Null for a season that has not started.
+ */
+export async function seasonToMark(item: SeasonItem): Promise<{ lite: { id: string; title: string; coverUrl: string; type: 'anime'; pubStatus?: string; episodes?: number }; keys: string[] } | null> {
+  if (item.status === 'NOT_YET_RELEASED') return null;
+  const lite = { id: item.id, title: item.title, coverUrl: item.coverUrl, type: 'anime' as const };
+  if ((item.status === 'FINISHED' || item.status === 'CANCELLED') && item.episodes) {
+    const keys = Array.from({ length: item.episodes }, (_, i) => `ep-${i + 1}`);
+    return { lite: { ...lite, pubStatus: PUB_STATUS[item.status], episodes: item.episodes }, keys };
+  }
+  const d = await getAnimeDetails(item.id);
+  if (d.episodes.length === 0) return null;
+  return {
+    lite: { ...lite, pubStatus: d.manga.pubStatus, ...(d.raw.episodes ? { episodes: d.raw.episodes } : {}) },
+    keys: d.episodes.map((e) => e.key),
+  };
+}
+
 /** A long series is walked this many steps at most, so one with dozens of entries cannot run on and on. */
 const MAX_SEASON_ROUNDS = 8;
 const MAX_SEASONS = 40;
