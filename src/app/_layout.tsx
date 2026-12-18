@@ -94,6 +94,7 @@ function ThemedNavigator() {
         >
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="manga/[id]" options={{ title: '', headerTransparent: true }} />
+          <Stack.Screen name="anime/[id]" options={{ title: '', headerTransparent: true }} />
           <Stack.Screen
             name="reader/[chapterId]"
             options={{ headerShown: false, animation: 'fade', gestureEnabled: true }}

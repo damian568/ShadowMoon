@@ -24,19 +24,21 @@ import { manga18clubProvider } from './manga18club';
 import { manhwa18Provider } from './manhwa18';
 import { arenascanProvider, hentai20Provider, kingofshojoProvider, rokariProvider, thunderscansProvider } from './themesia';
 import { vortexProvider } from './vortex';
+import { anilistAnimeProvider } from './anilistAnime';
 import { runPool, withTimeout } from '../utils/async';
 import { asForeground, waitUntilQuiet } from '../utils/foreground';
 import { isExactName, isSameTitle } from '../utils/sameTitle';
 import { clearPageCache } from './html';
-import { kindOfProvider, type Chapter, type ContentKind, type ContentRating, type Manga, type MangaStats, type MangaType, type Page, type Provider, type SearchOptions } from './types';
+import { ANIME_SOURCE_ID, kindOfProvider, offersLanguage, type Chapter, type ContentKind, type ContentRating, type Manga, type MangaStats, type MangaType, type Page, type Provider, type SearchOptions } from './types';
 
 export * from './types';
 export { clearPageCache };
 
 export const DEFAULT_PROVIDER_ID = mangadexProvider.id;
 export const DEFAULT_NOVEL_PROVIDER_ID = rinkoNovelsProvider.id;
+export const DEFAULT_ANIME_PROVIDER_ID = ANIME_SOURCE_ID;
 
-const providers: Provider[] = [mangadexProvider, mangareadProvider, kingofshojoProvider, arenascanProvider, vortexProvider, asuraProvider, thunderscansProvider, mgekoProvider, rokariProvider, rinkoProvider, hentai20Provider, manhwa18Provider, manga18clubProvider, manhuaplusProvider, tcbscansProvider, rinkoNovelsProvider, novelbinProvider, readnovelfullProvider, freewebnovelProvider];
+const providers: Provider[] = [mangadexProvider, mangareadProvider, kingofshojoProvider, arenascanProvider, vortexProvider, asuraProvider, thunderscansProvider, mgekoProvider, rokariProvider, rinkoProvider, hentai20Provider, manhwa18Provider, manga18clubProvider, manhuaplusProvider, tcbscansProvider, rinkoNovelsProvider, novelbinProvider, readnovelfullProvider, freewebnovelProvider, anilistAnimeProvider];
 
 /** Add a new source. Call once at startup (see README, "Adding a provider"). */
 export function registerProvider(p: Provider) {
@@ -56,7 +58,13 @@ export const visibleProviders = (showMature: boolean, kind: ContentKind = 'manga
 
 /** The id to actually use: a source that is gone, of the other kind or 18+ (while off) falls back to the kind's default. */
 export const usableProviderId = (id: string | undefined, showMature: boolean, kind: ContentKind = 'manga'): string =>
-  visibleProviders(showMature, kind).some((p) => p.id === id) ? id! : kind === 'novel' ? DEFAULT_NOVEL_PROVIDER_ID : DEFAULT_PROVIDER_ID;
+  visibleProviders(showMature, kind).some((p) => p.id === id) ? id! : DEFAULT_BY_KIND[kind];
+
+const DEFAULT_BY_KIND: Record<ContentKind, string> = {
+  manga: DEFAULT_PROVIDER_ID,
+  novel: DEFAULT_NOVEL_PROVIDER_ID,
+  anime: DEFAULT_ANIME_PROVIDER_ID,
+};
 
 export function getProvider(id: string | undefined): Provider {
   return providers.find((p) => p.id === id) ?? providers.find((p) => p.id === DEFAULT_PROVIDER_ID)!;
@@ -140,7 +148,7 @@ export async function searchAll(
   const mature = opts.ratings.includes('pornographic'); // 18+ sources only take part when mature titles are on
   const kind = opts.kind ?? 'manga';
   const usable = (p: Provider) =>
-    kindOfProvider(p) === kind && !state.done.includes(p.id) && p.languages.some((l) => l.code === opts.language) && (mature || !p.adult);
+    kindOfProvider(p) === kind && !state.done.includes(p.id) && offersLanguage(p, opts.language) && (mature || !p.adult);
   const active = providers.filter(usable);
   const answers: (PromiseSettledResult<Page<Manga>> | undefined)[] = active.map(() => undefined);
   const settled = await Promise.all(
@@ -182,7 +190,7 @@ export async function searchAll(
   if (active.length > 0 && lists.length === 0 && Object.keys(state.offsets).length === 0) throw firstError;
 
   const items = interleave(lists);
-  const hasMore = providers.some((p) => kindOfProvider(p) === kind && !done.includes(p.id) && p.languages.some((l) => l.code === opts.language) && (mature || !p.adult));
+  const hasMore = providers.some((p) => kindOfProvider(p) === kind && !done.includes(p.id) && offersLanguage(p, opts.language) && (mature || !p.adult));
   return { items, state: { offsets, done }, hasMore };
 }
 
@@ -210,7 +218,7 @@ export async function findOnOtherSources(
   const current = splitId(title.id).provider.id;
   const names = [title.title, title.altTitle];
   const sources = visibleProviders(opts.showMature, opts.kind ?? kindOfId(title.id)).filter(
-    (p) => p.id !== current && p.languages.some((l) => l.code === opts.language),
+    (p) => p.id !== current && offersLanguage(p, opts.language),
   );
   const found = await Promise.all(
     sources.map(async (p): Promise<SourceMatch | null> => {
@@ -230,6 +238,46 @@ export async function findOnOtherSources(
     }),
   );
   return found.filter((m): m is SourceMatch => m !== null);
+}
+
+/**
+ * Find a manga by its names on the manga sources (used to save the manga an anime is based on). The preferred source
+ * (the one chosen in Settings) is asked first; only if it does not have the series are the others asked, all at once,
+ * and the first in the source list that has it wins. A source that fails or is slow is left out.
+ */
+export async function findMangaByNames(
+  names: readonly string[],
+  opts: { language: string; ratings: ContentRating[]; showMature: boolean; prefer?: string },
+): Promise<SourceMatch | null> {
+  const queries = [...new Set(names.filter(Boolean))].slice(0, 2); // the English and the romaji name
+  if (queries.length === 0) return null;
+  const sources = visibleProviders(opts.showMature, 'manga').filter((p) => offersLanguage(p, opts.language));
+  const ask = async (p: Provider): Promise<SourceMatch | null> => {
+    for (const title of queries) {
+      try {
+        const page = await withTimeout(
+          searchManga({ title, provider: p.id, type: 'all', order: 'relevance', language: opts.language, ratings: opts.ratings, limit: 15, offset: 0 }),
+          MATCH_TIMEOUT_MS,
+          `${p.name} did not answer in time.`,
+        );
+        const same = page.items.filter((m) => isSameTitle(names, [m.title, m.altTitle]));
+        if (same.length > 0) {
+          const best = same.find((m) => names.some((n) => isExactName(n, m.title))) ?? same[0];
+          return { providerId: p.id, providerName: p.name, iconUrl: p.iconUrl, manga: best };
+        }
+      } catch {
+        // this source is left out
+      }
+    }
+    return null;
+  };
+  const first = sources.find((p) => p.id === opts.prefer);
+  if (first) {
+    const hit = await ask(first);
+    if (hit) return hit;
+  }
+  const rest = await Promise.all(sources.filter((p) => p !== first).map(ask));
+  return rest.find((m): m is SourceMatch => m !== null) ?? null;
 }
 
 /** True when the source of this title sends very large page images (see `largeImages` in ./types). */

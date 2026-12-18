@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
 
-import { kindOfId, usableProviderId } from '../providers';
+import { DEFAULT_ANIME_PROVIDER_ID, kindOfId, usableProviderId } from '../providers';
 import { parseStored, serializeState } from './persist';
 import type { Scheme } from '../theme';
 import type { Chapter, ContentKind, ContentRating, Manga, MangaType } from '../providers/types';
@@ -20,7 +20,8 @@ import {
 } from './reducer';
 
 export { NOVEL_FONT_SIZES } from './reducer';
-export type { LibraryEntry, MangaLite, ReaderMode, ReadingStatus, Settings, UpdateResult } from './reducer';
+export { localDay } from './reducer';
+export type { LibraryEntry, MangaLite, ReaderMode, ReadingStatus, ResumePoint, Settings, UpdateResult } from './reducer';
 
 const STORAGE_KEY = 'shadowmoon:state:v1';
 /** Where a saved text that could not be read is kept, so it is never lost to an empty library. */
@@ -44,6 +45,10 @@ interface LibraryApi {
   remove: (id: string) => void;
   /** Move a library title to the same series on another source (progress and lists go with it). */
   switchSource: (from: string, to: MangaLite) => void;
+  /** Anime: save where you stopped inside an episode (`key` "ep-5"), or clear it with `null`. */
+  setResume: (m: MangaLite, key: string | null, seconds: number) => void;
+  /** Anime: set the start and finish days ("2026-12-18", or null for none). */
+  setWatchDates: (m: MangaLite, startedOn: string | null, finishedOn: string | null) => void;
   updateSettings: (patch: Partial<Settings>) => void;
   resetLibrary: () => void;
   /** Used by the sync service: tell the store which account is signed in. */
@@ -139,6 +144,8 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       applyUpdates: (results) => dispatch({ type: 'applyUpdates', results, at: Date.now() }),
       remove: (id) => dispatch({ type: 'remove', id }),
       switchSource: (from, to) => dispatch({ type: 'switchSource', from, to, now: Date.now() }),
+      setResume: (manga, key, seconds) => dispatch({ type: 'setResume', manga, key, seconds, now: Date.now() }),
+      setWatchDates: (manga, startedOn, finishedOn) => dispatch({ type: 'setWatchDates', manga, startedOn, finishedOn, now: Date.now() }),
       updateSettings: (patch) => dispatch({ type: 'settings', patch }),
       resetLibrary: () => dispatch({ type: 'reset' }),
       adoptAccount: (uid) => dispatch({ type: 'adoptAccount', uid }),
@@ -169,10 +176,10 @@ export function useSettings() {
   return [state.settings, updateSettings] as const;
 }
 
-/** The source Discover, Search and Settings use right now (the manga source or the novel source, per the chosen kind). */
+/** The source Discover, Search and Settings use right now (the manga, novel or anime source, per the chosen kind). */
 export function activeProviderId(settings: Settings): string {
-  const novel = settings.contentKind === 'novel';
-  return usableProviderId(novel ? settings.novelProvider : settings.provider, settings.showMature, settings.contentKind);
+  const chosen = { manga: settings.provider, novel: settings.novelProvider, anime: DEFAULT_ANIME_PROVIDER_ID }[settings.contentKind];
+  return usableProviderId(chosen, settings.showMature, settings.contentKind);
 }
 
 export function contentRatings(settings: Settings): ContentRating[] {
@@ -189,13 +196,22 @@ export const isInLibrary = (e: LibraryEntry | undefined): e is LibraryEntry => !
 export function progressOf(e: LibraryEntry | undefined, validKeys?: Set<string>) {
   if (!e) return { read: 0, total: 0, percent: 0 };
   const read = validKeys ? e.readChapters.filter((k) => validKeys.has(k)).length : e.readChapters.length;
-  const total = validKeys ? validKeys.size : e.totalChapters;
+  // An anime counts against all the episodes it will have (7 of 12), not only those that have aired.
+  const total = Math.max(validKeys ? validKeys.size : e.totalChapters, e.episodes ?? 0);
   const percent = total > 0 ? Math.min(100, Math.round((read / total) * 100)) : 0;
   return { read: Math.min(read, total || read), total, percent };
 }
 
 export function toLite(m: Manga): MangaLite {
-  return { id: m.id, title: m.title, coverUrl: m.coverUrl, type: m.type as MangaType, pubStatus: m.pubStatus };
+  const episodes = m.type === 'anime' && m.lastChapter ? Number(m.lastChapter) : undefined;
+  return {
+    id: m.id,
+    title: m.title,
+    coverUrl: m.coverUrl,
+    type: m.type as MangaType,
+    pubStatus: m.pubStatus,
+    ...(episodes && Number.isFinite(episodes) ? { episodes } : {}),
+  };
 }
 
 /** Everything in the library of one kind (manga and light novels are separate libraries). */

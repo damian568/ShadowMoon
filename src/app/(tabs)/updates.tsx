@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
-import { router, useFocusEffect } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
 
@@ -10,6 +10,7 @@ import { useUpdates } from '../../store/updates';
 import { useScheme } from '../../store/appearance';
 import { colors, radius, spacing, statusColors, statusLabels, themedStyles } from '../../theme';
 import { timeAgo } from '../../utils/time';
+import { openTitle } from '../../utils/titleActions';
 
 /** The "Updated in the last 7 days" list shows titles whose newest chapter came out within this many days. */
 const RECENT_DAYS = 7;
@@ -118,7 +119,7 @@ function UpdateRow({ entry }: { entry: LibraryEntry }) {
   const { percent, read, total } = progressOf(entry);
   return (
     <Pressable
-      onPress={() => router.push({ pathname: '/manga/[id]', params: { id: entry.id } })}
+      onPress={() => openTitle(entry.id)}
       style={({ pressed }) => [styles.row, pressed && { opacity: 0.8 }]}
     >
       <Image source={entry.coverUrl || undefined} style={styles.cover} contentFit="cover" recyclingKey={entry.id} />

@@ -4,12 +4,13 @@
  * so adding a source never requires touching screens.
  */
 
-export type MangaType = 'manga' | 'manhwa' | 'manhua' | 'novel' | 'other';
+export type MangaType = 'manga' | 'manhwa' | 'manhua' | 'novel' | 'anime' | 'other';
 /**
  * What a source offers. Manga sources give chapters made of images; novel sources give chapters made of text.
+ * Anime sources give episodes, which are watched on the official streaming sites (the app tracks them).
  * The app keeps one library (and one set of sources) per kind, chosen in Settings.
  */
-export type ContentKind = 'manga' | 'novel';
+export type ContentKind = 'manga' | 'novel' | 'anime';
 export type ContentRating = 'safe' | 'suggestive' | 'erotica' | 'pornographic';
 export type SortOrder = 'relevance' | 'followedCount' | 'latestUploadedChapter' | 'rating' | 'createdAt';
 
@@ -99,6 +100,8 @@ export interface Provider {
    * first, and looks further ahead (see src/utils/prefetch.ts), so the page being read is not slowed down by the rest.
    */
   largeImages?: boolean;
+  /** The source is not tied to a chapter language (anime: episodes are watched on official sites in any language). */
+  anyLanguage?: boolean;
 
   search(opts: SearchOptions): Promise<Page<Manga>>;
   getManga(id: string): Promise<Manga>;
@@ -118,6 +121,19 @@ export interface Provider {
 // ---------------------------------------------------------------------------
 
 export const kindOfProvider = (p: Pick<Provider, 'kind'>): ContentKind => p.kind ?? 'manga';
+
+/** Whether a source can be used with the chosen chapter language. */
+export const offersLanguage = (p: Pick<Provider, 'languages' | 'anyLanguage'>, code: string): boolean =>
+  !!p.anyLanguage || p.languages.some((l) => l.code === code);
+
+/** The anime source (AniList). Its titles are tracked by episode (see src/providers/anilistAnime.ts). */
+export const ANIME_SOURCE_ID = 'anilist';
+/** True for an app-wide id of an anime title. Plain text check, so the store can use it without loading the sources. */
+export const isAnimeId = (id: string): boolean => id.startsWith(`${ANIME_SOURCE_ID}:`);
+
+/** "Ch. 12" for a chapter, "Ep. 12" for an episode. */
+export const shortProgressLabel = (c: Pick<Chapter, 'chapter'>, anime: boolean): string =>
+  c.chapter ? `${anime ? 'Ep.' : 'Ch.'} ${c.chapter}` : 'Oneshot';
 
 /** A chapter can be read in-app only if it has real pages and is not an external link. */
 export const isReadable = (c: Pick<Chapter, 'externalUrl' | 'pages'>) => !c.externalUrl && c.pages > 0;

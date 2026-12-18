@@ -1,4 +1,4 @@
-import type { Chapter, ContentKind, Manga } from '../providers/types';
+import { isAnimeId, shortProgressLabel, type Chapter, type ContentKind, type Manga } from '../providers/types';
 import type { Scheme } from '../theme';
 import { mergeLibrary, mergeLogs, readKeys, readLogOf, type SyncedEntry } from '../sync/merge';
 import { chaptersAfterLastRead } from '../utils/newChapters';
@@ -8,11 +8,23 @@ import { SYNCED_SETTING_KEYS, mergeSettings, stampChanged, type RemoteSettings, 
 // Types
 // ---------------------------------------------------------------------------
 
-export type ReadingStatus = 'reading' | 'completed' | 'later';
+/** For anime the same lists are shown as Watching, Completed and Planned; 'dropped' is used by anime only. */
+export type ReadingStatus = 'reading' | 'completed' | 'later' | 'dropped';
 export type ReaderMode = 'auto' | 'vertical' | 'paged';
 
 /** Minimal manga info we keep on the device so the library works offline. */
-export type MangaLite = Pick<Manga, 'id' | 'title' | 'coverUrl' | 'type'> & { pubStatus?: string };
+export type MangaLite = Pick<Manga, 'id' | 'title' | 'coverUrl' | 'type'> & {
+  pubStatus?: string;
+  /** Anime: how many episodes it will have in all (unknown for long-running series). */
+  episodes?: number;
+};
+
+/** Anime: where you stopped inside an episode. `key: null` means it was cleared at `at` (so the clear syncs too). */
+export interface ResumePoint {
+  key: string | null;
+  seconds: number;
+  at: number;
+}
 
 export interface LibraryEntry extends MangaLite {
   favorite: boolean;
@@ -45,6 +57,16 @@ export interface LibraryEntry extends MangaLite {
   favoriteAt?: number;
   statusAt?: number;
   updatedAt?: number;
+  // --- anime ---
+  /** How many episodes it will have in all (device-only, refreshed by the update check). */
+  episodes?: number;
+  /** Where you stopped inside an episode. */
+  resume?: ResumePoint;
+  /** The day you started watching and the day you finished it ("2026-12-18", your own calendar day). */
+  startedOn?: string;
+  finishedOn?: string;
+  /** When the two dates last changed (decides which copy wins when synced). */
+  datesAt?: number;
 }
 
 export interface Settings {
@@ -70,6 +92,8 @@ export interface Settings {
   readerMode: ReaderMode;
   showMature: boolean;
   autoUpdateMinutes: number;
+  /** When an anime is Completed, save the manga/manhwa it is based on to the manga library's For later list. */
+  saveSourceManga: boolean;
 }
 
 export interface State {
@@ -101,6 +125,7 @@ export const DEFAULT_SETTINGS: Settings = {
   readerMode: 'auto',
   showMature: false,
   autoUpdateMinutes: 30,
+  saveSourceManga: true,
 };
 
 
@@ -135,6 +160,8 @@ export type Action =
   | { type: 'mergeRemote'; remote: Record<string, SyncedEntry> }
   | { type: 'mergeAppearance'; appearance: Scheme; at: number }
   | { type: 'mergeSettings'; remote: RemoteSettings | null; now: number }
+  | { type: 'setResume'; manga: MangaLite; key: string | null; seconds: number; now: number }
+  | { type: 'setWatchDates'; manga: MangaLite; startedOn: string | null; finishedOn: string | null; now: number }
   | { type: 'resetAll' }
   | { type: 'reset' };
 
@@ -168,6 +195,7 @@ function withEntry(state: State, m: MangaLite, fn: (e: LibraryEntry) => LibraryE
     coverUrl: m.coverUrl || prev.coverUrl,
     type: m.type || prev.type,
     pubStatus: m.pubStatus ?? prev.pubStatus,
+    episodes: m.episodes ?? prev.episodes,
   };
   return { ...state, entries: { ...state.entries, [m.id]: fn(merged) } };
 }
@@ -185,7 +213,54 @@ function applySettings(state: State, settings: Settings): State {
   return { ...state, settings, entries, lastUpdateCheck: null };
 }
 
+/** "2026-12-18": the calendar day of a time, on this phone. */
+export function localDay(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * Whether every chapter (episode) is read. For anime this is against the episodes it will have in all, so watching
+ * every episode that has aired so far of a running anime does not mark it Completed.
+ */
+function isFinished(e: LibraryEntry, readCount: number): boolean {
+  if (isAnimeId(e.id)) return (e.episodes ?? 0) > 0 && readCount >= e.episodes!;
+  return e.totalChapters > 0 && readCount >= e.totalChapters;
+}
+
+/** Actions after which the anime start/finish days are filled in (see `stampWatchDates`). */
+const DATE_ACTIONS = new Set<Action['type']>(['setStatus', 'setRead', 'openChapter', 'syncChapters', 'applyUpdates', 'setResume']);
+
+/**
+ * Anime: the day you started is noted the first time you watch an episode or put it in Watching or Completed, and the
+ * day you finished when it becomes Completed. Starting it again (Completed back to Watching) clears the finish day.
+ * A day is only filled in when it is empty, so days you set by hand stay.
+ */
+function stampWatchDates(before: State, after: State, now: number): State {
+  let entries: Record<string, LibraryEntry> | null = null;
+  for (const [id, e] of Object.entries(after.entries)) {
+    const prev = before.entries[id];
+    if (e === prev || !isAnimeId(id)) continue;
+    let { startedOn, finishedOn } = e;
+    const watching = e.status === 'reading' || e.status === 'completed' || e.readChapters.length > 0;
+    if (!startedOn && watching) startedOn = localDay(now);
+    if (e.status === 'completed' && prev?.status !== 'completed' && !finishedOn) finishedOn = localDay(now);
+    if (e.status === 'reading' && prev?.status === 'completed') finishedOn = undefined;
+    if (startedOn === e.startedOn && finishedOn === e.finishedOn) continue;
+    entries ??= { ...after.entries };
+    entries[id] = { ...e, startedOn, finishedOn, datesAt: now };
+  }
+  return entries ? { ...after, entries } : after;
+}
+
 export function reducer(state: State, action: Action): State {
+  const next = baseReducer(state, action);
+  if (next === state || !DATE_ACTIONS.has(action.type)) return next;
+  return stampWatchDates(state, next, 'now' in action ? action.now : action.type === 'applyUpdates' ? action.at : Date.now());
+}
+
+function baseReducer(state: State, action: Action): State {
   switch (action.type) {
     case 'hydrate':
       return {
@@ -216,15 +291,17 @@ export function reducer(state: State, action: Action): State {
           log[k] = action.read ? now : -now;
         }
         // Every known chapter read -> the title is Done. Un-reading one moves it back to Reading.
-        const finished = e.totalChapters > 0 && set.size >= e.totalChapters;
+        const finished = isFinished(e, set.size);
         let status = e.status;
         if (action.read) {
           if (finished) status = 'completed';
-          else if (status === null || status === 'later') status = 'reading';
+          else if (status === null || status === 'later' || status === 'dropped') status = 'reading';
         } else if (status === 'completed' && !finished) {
           status = 'reading';
         }
-        return { ...e, readChapters: [...set], readLog: log, ...withStatus(e, status, now), updatedAt: now };
+        // Watching the episode you had stopped in finishes it: the saved spot is no longer needed.
+        const resume = action.read && e.resume?.key && action.keys.includes(e.resume.key) ? { key: null, seconds: 0, at: now } : e.resume;
+        return { ...e, readChapters: [...set], readLog: log, ...withStatus(e, status, now), resume, updatedAt: now };
       });
     }
 
@@ -232,10 +309,10 @@ export function reducer(state: State, action: Action): State {
       const now = Date.now();
       return withEntry(state, action.manga, (e) => ({
         ...e,
-        ...withStatus(e, e.status === null || e.status === 'later' ? 'reading' : e.status, now),
+        ...withStatus(e, e.status === null || e.status === 'later' || e.status === 'dropped' ? 'reading' : e.status, now),
         lastChapterId: action.chapter.id,
         lastChapterKey: action.chapter.key,
-        lastChapterLabel: action.chapter.chapter ? `Ch. ${action.chapter.chapter}` : 'Oneshot',
+        lastChapterLabel: shortProgressLabel(action.chapter, isAnimeId(e.id)),
         lastReadAt: now,
         updatedAt: now,
       }));
@@ -252,6 +329,7 @@ export function reducer(state: State, action: Action): State {
         ...withStatus(
           e,
           e.status === 'completed' &&
+            !(isAnimeId(e.id) && isFinished(e, e.readChapters.length)) &&
             ((e.totalChapters > 0 && action.chapters.length > e.totalChapters) ||
               // From the account with no saved chapter count: chapters after the last one read are new.
               (!!e.cloudFresh && !e.syncedAt && chaptersAfterLastRead(action.chapters.map((c) => c.key), e.readChapters) > 0))
@@ -261,7 +339,7 @@ export function reducer(state: State, action: Action): State {
         ),
         cloudFresh: undefined,
         totalChapters: action.chapters.length,
-        latestChapterLabel: last ? (last.chapter ? `Ch. ${last.chapter}` : 'Oneshot') : e.latestChapterLabel,
+        latestChapterLabel: last ? shortProgressLabel(last, isAnimeId(e.id)) : e.latestChapterLabel,
         latestChapterAt: last?.readableAt ?? e.latestChapterAt,
         latestUploadedChapter:
           action.manga.latestUploadedChapter !== undefined ? action.manga.latestUploadedChapter : e.latestUploadedChapter,
@@ -299,8 +377,10 @@ export function reducer(state: State, action: Action): State {
           if (delta > 0) {
             next.newChapters = e.newChapters + delta;
             next.lastUpdateFoundAt = action.at;
-            // New chapters appeared, so a Done title has more to read again.
-            if (e.status === 'completed') Object.assign(next, withStatus(e, 'reading', action.at));
+            // New chapters appeared, so a Done title has more to read again (an anime: only if not every episode is watched).
+            if (e.status === 'completed' && !(isAnimeId(e.id) && isFinished(next, e.readChapters.length))) {
+              Object.assign(next, withStatus(e, 'reading', action.at));
+            }
           }
         }
         entries[r.id] = next;
@@ -324,6 +404,36 @@ export function reducer(state: State, action: Action): State {
     // A title moves to another source: the same series, found on a different website. What you did with it (favourite,
     // list, every chapter read) goes with it; the old copy leaves the library. If the title is already in the library
     // under the new source, the two are combined.
+    // Anime: where you stopped inside an episode (`key: null` clears it). Saving a spot also makes it where you are.
+    case 'setResume': {
+      const { key, now } = action;
+      const episode = key?.replace(/^ep-/, '');
+      return withEntry(state, action.manga, (e) => ({
+        ...e,
+        resume: { key, seconds: key ? Math.max(0, Math.round(action.seconds)) : 0, at: now },
+        ...(key && episode
+          ? {
+              ...withStatus(e, e.status === null || e.status === 'later' || e.status === 'dropped' ? 'reading' : e.status, now),
+              lastChapterId: episode,
+              lastChapterKey: key,
+              lastChapterLabel: `Ep. ${episode}`,
+              lastReadAt: now,
+            }
+          : {}),
+        updatedAt: now,
+      }));
+    }
+
+    // Anime: the start and finish days, set by hand.
+    case 'setWatchDates':
+      return withEntry(state, action.manga, (e) => ({
+        ...e,
+        startedOn: action.startedOn ?? undefined,
+        finishedOn: action.finishedOn ?? undefined,
+        datesAt: action.now,
+        updatedAt: action.now,
+      }));
+
     case 'switchSource': {
       const from = state.entries[action.from];
       if (!from || action.from === action.to.id) return state;

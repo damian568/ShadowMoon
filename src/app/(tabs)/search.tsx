@@ -62,6 +62,9 @@ export default function SearchScreen() {
   const [chosenSource, setSource] = useState<string>('all');
   // 18+ sources are left out entirely while "Show mature titles" is off.
   const novel = settings.contentKind === 'novel';
+  const anime = settings.contentKind === 'anime';
+  /** Manga, manhwa or manhua: only comics have the type filter and the extra websites. */
+  const comics = !novel && !anime;
   const sources = visibleProviders(settings.showMature, settings.contentKind);
   const source = chosenSource === 'all' || sources.some((p) => p.id === chosenSource) ? chosenSource : 'all';
   const provider = getProvider(source === 'all' ? activeProviderId(settings) : source);
@@ -141,7 +144,7 @@ export default function SearchScreen() {
       try {
         const base = {
           title: debounced || undefined,
-          type: novel ? ('all' as const) : type, // novels have no manga/manhwa/manhua split
+          type: comics ? type : ('all' as const), // novels and anime have no manga/manhwa/manhua split
           order: debounced ? ('relevance' as SortOrder) : order,
           language: settings.language,
           ratings: contentRatings(settings),
@@ -191,7 +194,7 @@ export default function SearchScreen() {
         }
       }
     },
-    [debounced, type, order, settings, source, novel],
+    [debounced, type, order, settings, source, comics],
   );
 
   // Start (or restart) the search whenever a filter changes. It begins on the next tick, so the loading state
@@ -219,7 +222,7 @@ export default function SearchScreen() {
         <TextInput
           value={query}
           onChangeText={setQuery}
-          placeholder={novel ? 'Search light novels…' : 'Search manga, manhwa, manhua…'}
+          placeholder={anime ? 'Search anime…' : novel ? 'Search light novels…' : 'Search manga, manhwa, manhua…'}
           placeholderTextColor={colors.textDim}
           style={styles.input}
           returnKeyType="search"
@@ -245,7 +248,7 @@ export default function SearchScreen() {
             ))}
           </ScrollView>
         )}
-        {!novel && externalSites.length > 0 && (
+        {comics && externalSites.length > 0 && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chips, { paddingBottom: 0 }]}>
             {externalSites.map((site) => (
               <Chip
@@ -261,7 +264,7 @@ export default function SearchScreen() {
             ))}
           </ScrollView>
         )}
-        {!novel && (
+        {comics && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
             {TYPES.filter((t) => t.key === 'all' || provider.types.includes(t.key as MangaType)).map((t) => (
               <Chip key={t.key} label={t.label} active={type === t.key} onPress={() => setType(t.key)} />
@@ -269,7 +272,7 @@ export default function SearchScreen() {
           </ScrollView>
         )}
         {!debounced && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chips, !novel && { paddingTop: 0 }]}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chips, comics && { paddingTop: 0 }]}>
             {ORDERS.filter((o) => provider.sorts.includes(o.key)).map((o) => (
               <Chip
                 key={o.key}
