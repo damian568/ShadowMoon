@@ -15,11 +15,12 @@ import {
   relatedAnimeOf,
   seasonItemOf,
   seasonOf,
+  seasonToMark,
   sourceMangaOf,
   toManga,
   type RawAnime,
 } from '../providers/anilistAnime';
-import { isAnimeId, offersLanguage } from '../providers/types';
+import { countFilters, isAnimeId, offersLanguage } from '../providers/types';
 import { progressOf, toLite } from '../store/library';
 import { DEFAULT_SETTINGS, localDay, reducer, type Action, type LibraryEntry, type MangaLite, type State } from '../store/reducer';
 import { entryFromSynced, mergeEntry, parseSynced, toSynced } from '../sync/merge';
@@ -182,6 +183,32 @@ describe('AniList requests', () => {
     const sent = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(sent.variables).toMatchObject({ sort: ['POPULARITY_DESC'], page: 3 });
     expect(sent.variables.isAdult).toBeUndefined();
+  });
+
+  it('filters by genres, format, airing status and year', async () => {
+    const fetchMock = answer({ Page: { pageInfo: { total: 3, hasNextPage: false }, media: [raw()] } });
+    await anilistAnimeProvider.search(
+      searchOpts({ title: 'demon', limit: 20, filters: { genres: ['Action', 'Romance'], format: 'MOVIE', status: 'FINISHED', year: 2020 } }),
+    );
+    const sent = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(sent.variables).toMatchObject({ genres: ['Action', 'Romance'], format: 'MOVIE', status: 'FINISHED', year: '2020%' });
+    expect(sent.query).toContain('genre_in: $genres');
+    expect(sent.query).toContain('startDate_like: $year');
+  });
+
+  it('sends no filter it was not given, and ignores an unknown airing status', async () => {
+    const fetchMock = answer({ Page: { pageInfo: { total: 0, hasNextPage: false }, media: [] } });
+    await anilistAnimeProvider.search(searchOpts({ filters: { genres: [], status: 'SOMETHING' } }));
+    const sent = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).variables;
+    expect(sent.genres).toBeUndefined();
+    expect(sent.status).toBeUndefined();
+    expect(sent.format).toBeUndefined();
+    expect(sent.year).toBeUndefined();
+  });
+
+  it('counts the chosen filters', () => {
+    expect(countFilters(undefined)).toBe(0);
+    expect(countFilters({ genres: ['Action', 'Drama'], year: 2024 })).toBe(3);
   });
 
   it('reports AniList errors clearly', async () => {
@@ -528,6 +555,68 @@ describe('the seasons of a series', () => {
       // Every season of the series shares the answer: opening season 3 asks nothing new.
       await getSeasons({ raw: { ...raw({ id: 3 }), relations: { edges: [] } } });
       expect(asked).toHaveLength(3);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Ticking seasons already watched
+// ---------------------------------------------------------------------------
+
+describe('ticking the seasons you have already watched', () => {
+  const season = (over: Partial<MangaLite> = {}): MangaLite => ({ id: 'anilist:2', title: 'Season 2', coverUrl: '', type: 'anime', episodes: 3, ...over });
+  const keys = ['ep-1', 'ep-2', 'ep-3'];
+
+  it('marks every episode and puts it in Completed, without filling in your dates', () => {
+    const s = run(fresh(), { type: 'setSeasonWatched', manga: season(), keys, watched: true, now: 10 });
+    const e = s.entries['anilist:2'];
+    expect(e.status).toBe('completed');
+    expect(e.readChapters.sort()).toEqual(keys);
+    expect(e.startedOn).toBeUndefined();
+    expect(e.finishedOn).toBeUndefined();
+  });
+
+  it('puts a season that still airs in Watching', () => {
+    const s = run(fresh(), { type: 'setSeasonWatched', manga: season({ episodes: 12 }), keys, watched: true, now: 10 });
+    expect(s.entries['anilist:2'].status).toBe('reading');
+  });
+
+  it('clears an unticked season: no episodes, no list', () => {
+    let s = run(fresh(), { type: 'setSeasonWatched', manga: season(), keys, watched: true, now: 10 });
+    s = run(s, { type: 'setSeasonWatched', manga: season(), keys, watched: false, now: 20 });
+    expect(s.entries['anilist:2'].status).toBeNull();
+    expect(s.entries['anilist:2'].readChapters).toEqual([]);
+    expect(s.entries['anilist:2'].readLog).toMatchObject({ 'ep-1': -20 }); // the unticking syncs to other phones too
+  });
+
+  const item = (over: Record<string, unknown> = {}) =>
+    seasonItemOf({ id: 7, type: 'ANIME', format: 'TV', title: { romaji: 'S7', english: null, native: null }, status: 'FINISHED', episodes: 4, ...over });
+
+  it('knows the episodes of a finished season without asking AniList', async () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = jest.fn() as unknown as typeof fetch;
+    try {
+      const mark = await seasonToMark(item());
+      expect(mark?.keys).toEqual(['ep-1', 'ep-2', 'ep-3', 'ep-4']);
+      expect(mark?.lite).toMatchObject({ id: 'anilist:7', type: 'anime', episodes: 4, pubStatus: 'completed' });
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+      expect(await seasonToMark(item({ status: 'NOT_YET_RELEASED' }))).toBeNull();
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it('asks AniList how many episodes are out for a season that still airs', async () => {
+    _resetAnimeApi();
+    const realFetch = globalThis.fetch;
+    const media = raw({ id: 7, episodes: 12, nextAiringEpisode: { airingAt: Date.now() / 1000 + 3600, episode: 6 } });
+    globalThis.fetch = jest.fn(async () => ({ status: 200, ok: true, json: async () => ({ data: { Media: media } }), headers: { get: () => null } })) as unknown as typeof fetch;
+    try {
+      const mark = await seasonToMark(item({ status: 'RELEASING', episodes: 12 }));
+      expect(mark?.keys).toEqual(['ep-1', 'ep-2', 'ep-3', 'ep-4', 'ep-5']);
+      expect(mark?.lite.episodes).toBe(12);
     } finally {
       globalThis.fetch = realFetch;
     }

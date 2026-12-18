@@ -358,6 +358,11 @@ export interface AnimeFilter {
   status?: AiringStatus;
   season?: 'WINTER' | 'SPRING' | 'SUMMER' | 'FALL';
   seasonYear?: number;
+  /** Anime with every one of these genres. */
+  genres?: string[];
+  format?: string;
+  /** Anime that started in this year (any season; movies have no season). */
+  year?: number;
   /** Include 18+ anime. */
   adult: boolean;
   page?: number;
@@ -365,10 +370,10 @@ export interface AnimeFilter {
 }
 
 const LIST_QUERY = `
-query ($page: Int, $perPage: Int, $search: String, $sort: [MediaSort], $status: MediaStatus, $season: MediaSeason, $seasonYear: Int, $isAdult: Boolean) {
+query ($page: Int, $perPage: Int, $search: String, $sort: [MediaSort], $status: MediaStatus, $season: MediaSeason, $seasonYear: Int, $isAdult: Boolean, $genres: [String], $format: MediaFormat, $year: String) {
   Page(page: $page, perPage: $perPage) {
     pageInfo { total hasNextPage }
-    media(type: ANIME, search: $search, sort: $sort, status: $status, season: $season, seasonYear: $seasonYear, isAdult: $isAdult) { ${LIST_FIELDS} }
+    media(type: ANIME, search: $search, sort: $sort, status: $status, season: $season, seasonYear: $seasonYear, isAdult: $isAdult, genre_in: $genres, format: $format, startDate_like: $year) { ${LIST_FIELDS} }
   }
 }`;
 
@@ -382,6 +387,10 @@ export async function browseAnime(f: AnimeFilter): Promise<{ items: Manga[]; tot
     status: f.status,
     season: f.season,
     seasonYear: f.seasonYear,
+    // genre_in keeps the anime that have every one of the genres (checked against the live API).
+    genres: f.genres?.length ? f.genres : undefined,
+    format: f.format || undefined,
+    year: f.year ? `${f.year}%` : undefined,
     // Without mature titles, 18+ anime are left out; with them, everything is shown.
     isAdult: f.adult ? undefined : false,
   });
@@ -391,6 +400,21 @@ export async function browseAnime(f: AnimeFilter): Promise<{ items: Manga[]; tot
     hasMore: data.Page.pageInfo.hasNextPage,
   };
 }
+
+/** AniList's anime genres ("Hentai" only shows with mature titles on). */
+export const ANIME_GENRES = [
+  'Action', 'Adventure', 'Comedy', 'Drama', 'Ecchi', 'Fantasy', 'Horror', 'Mahou Shoujo', 'Mecha', 'Music', 'Mystery',
+  'Psychological', 'Romance', 'Sci-Fi', 'Slice of Life', 'Sports', 'Supernatural', 'Thriller', 'Hentai',
+] as const;
+export const ADULT_GENRES = new Set(['Hentai']);
+
+export const ANIME_FORMAT_FILTERS = ['TV', 'MOVIE', 'ONA', 'OVA', 'SPECIAL', 'TV_SHORT'] as const;
+
+export const ANIME_STATUS_FILTERS: { key: AiringStatus; label: string }[] = [
+  { key: 'RELEASING', label: 'Airing' },
+  { key: 'FINISHED', label: 'Finished' },
+  { key: 'NOT_YET_RELEASED', label: 'Upcoming' },
+];
 
 /** The anime season a date falls in (AniList's seasons: Winter = Jan–Mar, Spring = Apr–Jun, …). */
 export function seasonOf(date: Date): { season: 'WINTER' | 'SPRING' | 'SUMMER' | 'FALL'; year: number } {
@@ -460,6 +484,26 @@ const dateKey = (d: FuzzyDate | null) => (d?.year ? d.year * 10000 + (d.month ??
 /** In the order they came out; one with no date yet (announced) goes last. */
 export function orderSeasons(items: SeasonItem[]): SeasonItem[] {
   return [...items].sort((a, b) => dateKey(a.startDate) - dateKey(b.startDate) || anilistNumber(a.id) - anilistNumber(b.id));
+}
+
+/**
+ * What ticking a season as watched marks: its episodes ("ep-1" … "ep-12") and the title to save. A finished season's
+ * episodes are known from the list; for one still airing (or with no count) its page is asked how many are out.
+ * Null for a season that has not started.
+ */
+export async function seasonToMark(item: SeasonItem): Promise<{ lite: { id: string; title: string; coverUrl: string; type: 'anime'; pubStatus?: string; episodes?: number }; keys: string[] } | null> {
+  if (item.status === 'NOT_YET_RELEASED') return null;
+  const lite = { id: item.id, title: item.title, coverUrl: item.coverUrl, type: 'anime' as const };
+  if ((item.status === 'FINISHED' || item.status === 'CANCELLED') && item.episodes) {
+    const keys = Array.from({ length: item.episodes }, (_, i) => `ep-${i + 1}`);
+    return { lite: { ...lite, pubStatus: PUB_STATUS[item.status], episodes: item.episodes }, keys };
+  }
+  const d = await getAnimeDetails(item.id);
+  if (d.episodes.length === 0) return null;
+  return {
+    lite: { ...lite, pubStatus: d.manga.pubStatus, ...(d.raw.episodes ? { episodes: d.raw.episodes } : {}) },
+    keys: d.episodes.map((e) => e.key),
+  };
 }
 
 /** A long series is walked this many steps at most, so one with dozens of entries cannot run on and on. */
@@ -597,9 +641,14 @@ export const anilistAnimeProvider: Provider = {
     const limit = opts.limit ?? 20;
     const offset = opts.offset ?? 0;
     const sort: AnimeSort = opts.title ? 'SEARCH_MATCH' : (SORTS[opts.order ?? 'relevance'] ?? 'TRENDING_DESC');
+    const f = opts.filters;
     const page = await browseAnime({
       search: opts.title,
       sort,
+      genres: f?.genres,
+      format: f?.format,
+      status: ANIME_STATUS_FILTERS.some((s) => s.key === f?.status) ? (f!.status as AiringStatus) : undefined,
+      year: f?.year,
       adult: opts.ratings.includes('pornographic'),
       page: Math.floor(offset / limit) + 1,
       perPage: limit,

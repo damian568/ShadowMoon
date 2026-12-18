@@ -3,16 +3,19 @@
  * open now marked, and each one's place in your library. Spin-offs and side stories are listed under "Related".
  * Tapping one opens it. The series comes from AniList (see `getSeasons` in src/providers/anilistAnime.ts).
  */
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import React, { useMemo } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useAsync } from '../../hooks/useAsync';
-import { FORMAT_LABELS, getSeasons, relatedAnimeOf, type AnimeDetails, type SeasonItem } from '../../providers/anilistAnime';
+import { FORMAT_LABELS, getSeasons, relatedAnimeOf, seasonToMark, type AnimeDetails, type SeasonItem } from '../../providers/anilistAnime';
 import { useScheme } from '../../store/appearance';
-import { progressOf, useEntry, useSettings } from '../../store/library';
+import { progressOf, useEntry, useLibrary, useSettings } from '../../store/library';
 import { animeStatusLabels, colors, radius, spacing, statusColors, themedStyles } from '../../theme';
+import { Button } from '../ui';
+import { Sheet } from './EditSheets';
 
 const RELATION_LABELS: Record<string, string> = {
   SIDE_STORY: 'Side story',
@@ -38,6 +41,7 @@ export function SeasonsCard({ details }: { details: AnimeDetails }) {
     [details.raw, settings.showMature, seasons],
   );
   const position = seasons.findIndex((s) => s.id === currentId);
+  const [picking, setPicking] = useState(false);
 
   // A single anime with nothing related: no card at all. Errors stay quiet (they are saved in Diagnostics).
   if (!q.loading && seasons.length <= 1 && related.length === 0) return null;
@@ -48,6 +52,12 @@ export function SeasonsCard({ details }: { details: AnimeDetails }) {
         <Text style={styles.title}>Seasons</Text>
         {seasons.length > 1 && position >= 0 ? <Text style={styles.count}>{position + 1} of {seasons.length}</Text> : null}
       </View>
+      {seasons.length > 1 && (
+        <Pressable onPress={() => setPicking(true)} hitSlop={8} style={styles.watchedBtn}>
+          <Ionicons name="checkmark-done-circle-outline" size={18} color={colors.accent} />
+          <Text style={styles.watchedText}>I&apos;ve watched…</Text>
+        </Pressable>
+      )}
       {q.loading && !q.data ? (
         <ActivityIndicator color={colors.accent} style={{ marginVertical: spacing.lg }} />
       ) : seasons.length > 1 ? (
@@ -79,7 +89,95 @@ export function SeasonsCard({ details }: { details: AnimeDetails }) {
           />
         </>
       )}
+      {picking && <WatchedSeasonsSheet seasons={seasons} currentId={currentId} onClose={() => setPicking(false)} />}
     </View>
+  );
+}
+
+/**
+ * Tick the seasons you have already watched. A ticked season gets every episode marked and goes to Completed (Watching
+ * while it still airs); an unticked one is cleared. Your start and finish days are left alone.
+ */
+function WatchedSeasonsSheet({ seasons, currentId, onClose }: { seasons: SeasonItem[]; currentId: string; onClose: () => void }) {
+  useScheme();
+  const lib = useLibrary();
+  const isWatched = (id: string) => lib.state.entries[id]?.status === 'completed';
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set(seasons.filter((s) => isWatched(s.id)).map((s) => s.id)));
+  const [saving, setSaving] = useState(false);
+  const current = seasons.findIndex((s) => s.id === currentId);
+  const canTick = (s: SeasonItem) => s.status !== 'NOT_YET_RELEASED';
+
+  const toggle = (id: string) =>
+    setTicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  /** Every season before the open one (the usual case: "I have seen everything up to here"). */
+  const tickBefore = () => setTicked((prev) => new Set([...prev, ...seasons.slice(0, current).filter(canTick).map((s) => s.id)]));
+
+  const save = async () => {
+    setSaving(true);
+    const failed: string[] = [];
+    try {
+      for (const s of seasons) {
+        const want = ticked.has(s.id);
+        if (want === isWatched(s.id)) continue;
+        try {
+          if (want) {
+            const mark = await seasonToMark(s);
+            if (mark) lib.setSeasonWatched(mark.lite, mark.keys, true);
+          } else {
+            const e = lib.state.entries[s.id];
+            if (e) lib.setSeasonWatched(e, e.readChapters, false);
+          }
+        } catch {
+          failed.push(s.title);
+        }
+      }
+    } finally {
+      setSaving(false);
+    }
+    if (failed.length > 0) Alert.alert('Some seasons were not saved', `AniList did not answer for: ${failed.join(', ')}. Try again in a minute.`);
+    onClose();
+  };
+
+  return (
+    <Sheet visible title="Seasons I have watched" onClose={onClose}>
+      <ScrollView style={{ maxHeight: 420 }}>
+        {seasons.map((s, i) => {
+          const on = ticked.has(s.id);
+          const enabled = canTick(s);
+          return (
+            <Pressable
+              key={s.id}
+              onPress={() => enabled && toggle(s.id)}
+              disabled={!enabled || saving}
+              style={({ pressed }) => [styles.pickRow, (!enabled || pressed) && { opacity: enabled ? 0.7 : 0.4 }]}
+            >
+              <Image source={s.coverUrl || undefined} style={styles.pickCover} contentFit="cover" recyclingKey={s.id} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.pickTitle} numberOfLines={2}>{s.title}</Text>
+                <Text style={styles.meta}>
+                  #{i + 1} · {[FORMAT_LABELS[s.format ?? ''], s.year ?? 'TBA', s.episodes ? `${s.episodes} ep` : null].filter(Boolean).join(' · ')}
+                  {s.id === currentId ? ' · this one' : ''}
+                  {!enabled ? ' · not out yet' : ''}
+                </Text>
+              </View>
+              <Ionicons name={on ? 'checkmark-circle' : 'ellipse-outline'} size={26} color={on ? colors.success : colors.textDim} />
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      <Text style={styles.hint}>Ticked seasons get every episode marked watched and go to Completed. Your start and finish days are left as they are.</Text>
+      <View style={styles.pickButtons}>
+        {current > 0 && (
+          <Button label="All before this one" icon="play-back-outline" variant="secondary" onPress={tickBefore} disabled={saving} style={{ flex: 1 }} />
+        )}
+        <Button label="Save" icon="checkmark" onPress={save} loading={saving} style={{ flex: 1 }} />
+      </View>
+    </Sheet>
   );
 }
 
@@ -134,6 +232,20 @@ const styles = themedStyles(() => StyleSheet.create({
   title: { color: colors.text, fontSize: 16, fontWeight: '800' },
   count: { color: colors.textMuted, fontSize: 12, fontWeight: '700' },
   empty: { color: colors.textMuted, fontSize: 13 },
+  watchedBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', marginBottom: spacing.sm },
+  watchedText: { color: colors.accent, fontWeight: '700', fontSize: 13 },
+  pickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  pickCover: { width: 40, height: 58, borderRadius: radius.sm, backgroundColor: colors.surfaceAlt },
+  pickTitle: { color: colors.text, fontSize: 14, fontWeight: '700' },
+  hint: { color: colors.textMuted, fontSize: 12, marginTop: spacing.md, lineHeight: 17 },
+  pickButtons: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md },
   cover: {
     width: CARD_WIDTH,
     height: CARD_WIDTH * 1.45,
