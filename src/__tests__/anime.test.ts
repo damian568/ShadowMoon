@@ -9,6 +9,11 @@ import {
   cleanDescription,
   detailsFrom,
   episodesOf,
+  chainNeighbours,
+  getSeasons,
+  orderSeasons,
+  relatedAnimeOf,
+  seasonItemOf,
   seasonOf,
   sourceMangaOf,
   toManga,
@@ -455,5 +460,76 @@ describe('the manga an anime is based on', () => {
     expect(DEFAULT_SETTINGS.saveSourceManga).toBe(true);
     const doc = { values: { saveSourceManga: false }, at: { saveSourceManga: 7 } };
     expect(sanitizeRemoteSettings(doc)).toEqual(doc);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The other seasons
+// ---------------------------------------------------------------------------
+
+describe('the seasons of a series', () => {
+  const node = (id: number, year: number | null, over: Record<string, unknown> = {}) => ({
+    id,
+    type: 'ANIME' as const,
+    format: 'TV',
+    title: { romaji: `Season ${id}`, english: null, native: null },
+    coverImage: { large: `https://img/${id}.jpg` },
+    startDate: { year, month: year ? 4 : null, day: year ? 1 : null },
+    seasonYear: year,
+    episodes: 12,
+    status: 'FINISHED' as const,
+    isAdult: false,
+    ...over,
+  });
+  const edge = (relationType: string, n: ReturnType<typeof node>) => ({ relationType, node: n });
+
+  it('follows only the season before and after, not spin-offs or the manga', () => {
+    const relations = {
+      edges: [
+        edge('SEQUEL', node(2, 2021)),
+        edge('PREQUEL', node(0, 2019)),
+        edge('SIDE_STORY', node(9, 2020)),
+        edge('SOURCE', node(50, 2015, { type: 'MANGA', format: 'MANGA' })),
+      ],
+    };
+    expect(chainNeighbours({ relations }).map((n) => n.id)).toEqual([2, 0]);
+    expect(relatedAnimeOf({ relations }).map((r) => [r.relation, r.item.id])).toEqual([['SIDE_STORY', 'anilist:9']]);
+  });
+
+  it('orders seasons by when they came out, announced ones last', () => {
+    const items = [node(3, null), node(2, 2021), node(1, 2019, { startDate: { year: 2019, month: 10, day: 2 } }), node(4, 2019)].map(seasonItemOf);
+    expect(orderSeasons(items).map((i) => i.id)).toEqual(['anilist:4', 'anilist:1', 'anilist:2', 'anilist:3']);
+    expect(items[1]).toMatchObject({ title: 'Season 2', year: 2021, format: 'TV', episodes: 12, coverUrl: 'https://img/2.jpg' });
+  });
+
+  it('walks the whole series a step at a time, asking for the new seasons of each step at once', async () => {
+    _resetAnimeApi();
+    const realFetch = globalThis.fetch;
+    // 1 <-> 2 <-> 3 <-> 4 (a movie), and 2 also has a side story that must not be followed.
+    const links: Record<number, ReturnType<typeof edge>[]> = {
+      2: [edge('PREQUEL', node(1, 2019)), edge('SEQUEL', node(3, 2023)), edge('SIDE_STORY', node(8, 2022))],
+      3: [edge('PREQUEL', node(2, 2021)), edge('SEQUEL', node(4, 2024, { format: 'MOVIE', episodes: 1 }))],
+      4: [edge('PREQUEL', node(3, 2023))],
+    };
+    const asked: number[][] = [];
+    globalThis.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+      const ids: number[] = JSON.parse(String(init?.body)).variables.ids;
+      asked.push(ids);
+      const media = ids.map((id) => ({ id, relations: { edges: links[id] ?? [] } }));
+      return { status: 200, ok: true, json: async () => ({ data: { Page: { media } } }), headers: { get: () => null } } as unknown as Response;
+    }) as unknown as typeof fetch;
+    try {
+      // Opened on season 1: it only knows season 2.
+      const start = { ...raw({ id: 1, startDate: { year: 2019, month: 4, day: 1 } }), relations: { edges: [edge('SEQUEL', node(2, 2021))] } };
+      const seasons = await getSeasons({ raw: start });
+      expect(seasons.map((s) => s.id)).toEqual(['anilist:1', 'anilist:2', 'anilist:3', 'anilist:4']);
+      expect(seasons[3].format).toBe('MOVIE');
+      expect(asked).toEqual([[2], [3], [4]]);
+      // Every season of the series shares the answer: opening season 3 asks nothing new.
+      await getSeasons({ raw: { ...raw({ id: 3 }), relations: { edges: [] } } });
+      expect(asked).toHaveLength(3);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 });
