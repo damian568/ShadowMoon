@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { getChapters, getMangaByIds, primeChapterCache, splitId } from '../providers';
+import { getChapters, getMangaByIds, isAnimeId, primeChapterCache, shortProgressLabel, splitId } from '../providers';
 import { interleaveBy, runPool, withTimeout } from '../utils/async';
 import { waitUntilQuiet } from '../utils/foreground';
 import { SLOW_CHAPTERS_MS } from '../utils/diagnostics';
@@ -122,7 +122,7 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
           const last = chapters[chapters.length - 1];
           result.totalChapters = chapters.length;
           result.chapterKeys = chapters.map((c) => c.key);
-          result.latestChapterLabel = last ? (last.chapter ? `Ch. ${last.chapter}` : 'Oneshot') : undefined;
+          result.latestChapterLabel = last ? shortProgressLabel(last, isAnimeId(manga.id)) : undefined;
           result.latestChapterAt = last?.readableAt;
         } catch (e) {
           // Leave latestUploadedChapter unchanged so it is retried next time.

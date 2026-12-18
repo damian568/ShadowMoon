@@ -41,6 +41,12 @@ const CONTENT_KINDS: { key: ContentKind; label: string; icon: React.ComponentPro
     icon: 'book-outline',
     hint: 'Text only, no pictures, in a reader made for long reading.',
   },
+  {
+    key: 'anime',
+    label: 'Anime',
+    icon: 'tv-outline',
+    hint: 'Track the episodes you watch, where you stopped and when new ones come out. Episodes open on the official streaming sites.',
+  },
 ];
 
 const UPDATE_INTERVALS = [
@@ -61,6 +67,7 @@ export default function SettingsScreen() {
   const diagnostics = useDiagnostics();
   const s = state.settings;
   const novel = s.contentKind === 'novel';
+  const anime = s.contentKind === 'anime';
   const sources = visibleProviders(s.showMature, s.contentKind);
   const activeProvider = getProvider(activeProviderId(s));
 
@@ -124,14 +131,14 @@ export default function SettingsScreen() {
         )}
       </Group>
 
-      <Group title="I read">
+      <Group title="I read / watch">
         <View style={styles.chipWrap}>
           {CONTENT_KINDS.map((k) => (
             <Chip key={k.key} label={k.label} icon={k.icon} active={s.contentKind === k.key} onPress={() => updateSettings({ contentKind: k.key })} />
           ))}
         </View>
         <Text style={styles.hint}>
-          {CONTENT_KINDS.find((k) => k.key === s.contentKind)?.hint} Manga and light novels each have their own library, sources and updates. Switching never deletes anything.
+          {CONTENT_KINDS.find((k) => k.key === s.contentKind)?.hint} Manga, light novels and anime each have their own library, sources and updates. Switching never deletes anything.
         </Text>
       </Group>
 
@@ -156,7 +163,27 @@ export default function SettingsScreen() {
         </Group>
       )}
 
-      {novel ? (
+      {anime ? (
+        <Group title="Watching">
+          <Row
+            icon="calendar-outline"
+            title="Airing calendar"
+            subtitle="Which episodes come out each day, Monday to Sunday, at your local time."
+            onPress={() => router.push('/calendar')}
+          />
+          <Row
+            icon="bookmark-outline"
+            title="Save the manga when I finish"
+            subtitle="When you mark an anime Completed, the manga or manhwa it is based on is saved to For later in your Manga & Manhwa library (if it is not there already)."
+            right={<Switch value={s.saveSourceManga} onValueChange={(v) => updateSettings({ saveSourceManga: v })} trackColor={{ true: colors.accentStrong }} />}
+          />
+          <Row
+            icon="play-circle-outline"
+            title="Where episodes play"
+            subtitle="ShadowMoon has no video of its own. Watch opens the official streaming site or app (Crunchyroll, Netflix, YouTube…) that AniList lists for each anime, and your episodes, progress and dates are kept here."
+          />
+        </Group>
+      ) : novel ? (
         <Group title="Reading">
           <Text style={styles.label}>Text size</Text>
           <View style={styles.sizeRow}>
@@ -216,17 +243,19 @@ export default function SettingsScreen() {
         </Group>
       )}
 
-      <Group title="Chapter language">
-        <View style={styles.chipWrap}>
-          {activeProvider.languages.map((l) => (
-            <Chip key={l.code} label={l.label} active={s.language === l.code} onPress={() => updateSettings({ language: l.code })} />
-          ))}
-        </View>
-        <Text style={styles.hint}>Only titles with chapters translated into this language are shown.</Text>
-      </Group>
+      {!anime && (
+        <Group title="Chapter language">
+          <View style={styles.chipWrap}>
+            {activeProvider.languages.map((l) => (
+              <Chip key={l.code} label={l.label} active={s.language === l.code} onPress={() => updateSettings({ language: l.code })} />
+            ))}
+          </View>
+          <Text style={styles.hint}>Only titles with chapters translated into this language are shown.</Text>
+        </Group>
+      )}
 
       <Group title="Updates">
-        <Text style={styles.label}>Check for new chapters every</Text>
+        <Text style={styles.label}>{anime ? 'Check for new episodes every' : 'Check for new chapters every'}</Text>
         <View style={styles.chipWrap}>
           {UPDATE_INTERVALS.map((u) => (
             <Chip
@@ -237,7 +266,7 @@ export default function SettingsScreen() {
             />
           ))}
         </View>
-        <Text style={styles.hint}>Checks run when you open ShadowMoon or return to it. Pull down on the Updates tab to check any time.</Text>
+        <Text style={styles.hint}>Checks run when you open ShadowMoon or return to it. Pull down on the {anime ? 'Calendar' : 'Updates'} tab to check any time.</Text>
       </Group>
 
       <Group title="Content">
@@ -255,7 +284,15 @@ export default function SettingsScreen() {
       </Group>
 
       <Group title="About">
-        {!novel && (
+        {anime && (
+          <Row
+            icon="globe-outline"
+            title="Anime information: AniList"
+            subtitle="Free and community-run: airing times, episodes and official streaming links."
+            onPress={() => WebBrowser.openBrowserAsync('https://anilist.co')}
+          />
+        )}
+        {s.contentKind === 'manga' && (
           <Row
             icon="globe-outline"
             title="Content source: MangaDex"

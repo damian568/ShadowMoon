@@ -20,6 +20,7 @@ export const SYNCED_SETTING_KEYS = [
   'readerMode',
   'showMature',
   'autoUpdateMinutes',
+  'saveSourceManga',
 ] as const;
 
 export type SyncedSettingKey = (typeof SYNCED_SETTING_KEYS)[number];
@@ -36,7 +37,7 @@ const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 
 
 /** Whether a value read from the cloud is acceptable for that setting (anything else is ignored, never trusted). */
 const VALID: { [K in SyncedSettingKey]: (v: unknown) => boolean } = {
-  contentKind: (v) => v === 'manga' || v === 'novel',
+  contentKind: (v) => v === 'manga' || v === 'novel' || v === 'anime',
   provider: isText,
   novelProvider: isText,
   novelFontSize: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 10 && v <= 48,
@@ -45,6 +46,7 @@ const VALID: { [K in SyncedSettingKey]: (v: unknown) => boolean } = {
   readerMode: (v) => v === 'auto' || v === 'vertical' || v === 'paged',
   showMature: (v) => typeof v === 'boolean',
   autoUpdateMinutes: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 1440,
+  saveSourceManga: (v) => typeof v === 'boolean',
 };
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);

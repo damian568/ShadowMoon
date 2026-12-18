@@ -7,6 +7,7 @@ import {
   _clearChapterCaches,
   DEFAULT_NOVEL_PROVIDER_ID,
   DEFAULT_PROVIDER_ID,
+  findMangaByNames,
   findOnOtherSources,
   getChapterPages,
   getChapterText,
@@ -49,6 +50,7 @@ jest.mock('../providers/readnovelfull', () => ({ readnovelfullProvider: require(
 jest.mock('../providers/freewebnovel', () => ({ freewebnovelProvider: require('./helpers').fakeProvider('freewebnovel', { kind: 'novel' }) }));
 jest.mock('../providers/manhuaplus', () => ({ manhuaplusProvider: require('./helpers').fakeProvider('manhuaplus') }));
 jest.mock('../providers/tcbscans', () => ({ tcbscansProvider: require('./helpers').fakeProvider('tcbscans') }));
+jest.mock('../providers/anilistAnime', () => ({ anilistAnimeProvider: require('./helpers').fakeProvider('anilist', { kind: 'anime', anyLanguage: true }) }));
 jest.mock('../providers/themesia', () => ({
   kingofshojoProvider: require('./helpers').fakeProvider('kingofshojo'),
   arenascanProvider: require('./helpers').fakeProvider('arenascan'),
@@ -731,5 +733,34 @@ describe('the title and chapter caches have a limit', () => {
     // the oldest was dropped: it is fetched again
     await getChaptersCached({ id: 'mangaread:o0' } as Manga, 'en');
     expect(getChapters).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('findMangaByNames (the manga an anime is based on)', () => {
+  const opts = { language: 'en', ratings: ['safe', 'suggestive'] as ('safe' | 'suggestive')[], showMature: false };
+
+  it('asks the chosen source first and stops there when it has the series', async () => {
+    search('asura').mockImplementation(async (o) => pageOf([m('solo', { title: 'Solo Leveling' })], 1, o.offset ?? 0));
+    search('mangadex').mockImplementation(async (o) => pageOf([m('sl', { title: 'Solo Leveling' })], 1, o.offset ?? 0));
+    const found = await findMangaByNames(['Solo Leveling', 'Na Honjaman Level Up'], { ...opts, prefer: 'asura' });
+    expect(found?.manga.id).toBe('asura:solo');
+    expect(search('mangadex')).not.toHaveBeenCalled();
+  });
+
+  it('tries the other name, then the other sources, first in the source list winning', async () => {
+    search('asura').mockImplementation(async (o) => pageOf([m('x', { title: 'Something Else' })], 1, o.offset ?? 0));
+    search('mgeko').mockImplementation(async (o) => pageOf([m('k', { title: 'Kimetsu no Yaiba' })], 1, o.offset ?? 0));
+    search('vortex').mockImplementation(async (o) => pageOf([m('v', { title: 'Kimetsu no Yaiba' })], 1, o.offset ?? 0));
+    const found = await findMangaByNames(['Demon Slayer', 'Kimetsu no Yaiba'], { ...opts, prefer: 'asura' });
+    expect(search('asura')).toHaveBeenCalledTimes(2); // both names
+    expect(found?.manga.id).toBe('vortex:v'); // vortex comes before mgeko in the source list
+  });
+
+  it('never looks at 18+, novel or anime sources while mature titles are off, and finds nothing when no source has it', async () => {
+    const found = await findMangaByNames(['Nowhere'], opts);
+    expect(found).toBeNull();
+    expect(search('manhwa18')).not.toHaveBeenCalled();
+    expect(search('rinkonovels')).not.toHaveBeenCalled();
+    expect(search('anilist')).not.toHaveBeenCalled();
   });
 });

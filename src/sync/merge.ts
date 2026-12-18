@@ -7,7 +7,9 @@
  *  - every chapter has its own entry in `readLog`: a positive number means "read at that time", a negative number
  *    means "marked unread at that time". So chapters read on two phones are all kept, and an explicit "mark as
  *    unread" is not undone by the other phone still showing it as read;
- *  - the reading position (last chapter opened) follows `lastReadAt`.
+ *  - the reading position (last chapter opened) follows `lastReadAt`;
+ *  - anime only: where you stopped inside an episode (`resume`) and the start/finish days (`datesAt`) each keep the
+ *    newer change. These fields are only written when they are set, so manga and novel titles look exactly as before.
  *
  * Things that belong to one device ("new chapter" badges, last update check) are not synced. The chapter count is:
  * it is the record of how many chapters the title had when it was last checked, so a phone that gets the library
@@ -17,7 +19,7 @@
  * Pure functions only: no network, no React. See src/sync/SyncProvider.tsx for the part that talks to Firestore.
  */
 import type { MangaType } from '../providers/types';
-import type { LibraryEntry, ReadingStatus } from '../store/reducer';
+import type { LibraryEntry, ReadingStatus, ResumePoint } from '../store/reducer';
 
 /** One title as stored in Firestore: users/{uid}/library/{docId}. JSON-safe (no undefined values). */
 export interface SyncedEntry {
@@ -40,6 +42,12 @@ export interface SyncedEntry {
   updatedAt: number;
   /** How many chapters the title had when last checked (0 = never checked). */
   chapterCount: number;
+  /** Anime: where you stopped inside an episode. */
+  resume?: ResumePoint;
+  /** Anime: the start and finish days ("2026-12-18") and when they last changed. */
+  startedOn?: string | null;
+  finishedOn?: string | null;
+  datesAt?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -106,6 +114,8 @@ export function toSynced(e: LibraryEntry): SyncedEntry {
     addedAt: e.addedAt,
     updatedAt: e.updatedAt ?? 0,
     chapterCount: e.totalChapters,
+    ...(e.resume ? { resume: { key: e.resume.key ?? null, seconds: e.resume.seconds, at: e.resume.at } } : {}),
+    ...(e.datesAt ? { startedOn: e.startedOn ?? null, finishedOn: e.finishedOn ?? null, datesAt: e.datesAt } : {}),
   };
 }
 
@@ -135,6 +145,8 @@ export function entryFromSynced(s: SyncedEntry): LibraryEntry {
     lastReadAt: s.lastReadAt || undefined,
     addedAt: s.addedAt,
     updatedAt: s.updatedAt,
+    ...(s.resume ? { resume: s.resume } : {}),
+    ...(s.datesAt ? { startedOn: s.startedOn ?? undefined, finishedOn: s.finishedOn ?? undefined, datesAt: s.datesAt } : {}),
   };
 }
 
@@ -153,6 +165,8 @@ export function mergeEntry(local: LibraryEntry | undefined, remote: SyncedEntry)
   const localStatusAt = local.statusAt ?? 0;
   const remoteStatusWins = remote.statusAt > localStatusAt;
   const remotePositionWins = remote.lastReadAt > (local.lastReadAt ?? 0);
+  const remoteResumeWins = !!remote.resume && remote.resume.at > (local.resume?.at ?? 0);
+  const remoteDatesWin = !!remote.datesAt && remote.datesAt > (local.datesAt ?? 0);
 
   return {
     ...local, // keeps device-only fields: newChapters, latest*, ...
@@ -176,6 +190,10 @@ export function mergeEntry(local: LibraryEntry | undefined, remote: SyncedEntry)
       : {}),
     addedAt: Math.min(local.addedAt, remote.addedAt || local.addedAt),
     updatedAt: Math.max(local.updatedAt ?? 0, remote.updatedAt),
+    ...(remoteResumeWins ? { resume: remote.resume } : {}),
+    ...(remoteDatesWin
+      ? { startedOn: remote.startedOn ?? undefined, finishedOn: remote.finishedOn ?? undefined, datesAt: remote.datesAt }
+      : {}),
   };
 }
 
@@ -193,8 +211,21 @@ export function mergeLibrary(
 // Reading cloud documents safely
 // ---------------------------------------------------------------------------
 
-const TYPES: MangaType[] = ['manga', 'manhwa', 'manhua', 'other'];
-const STATUSES: ReadingStatus[] = ['reading', 'completed', 'later'];
+const TYPES: MangaType[] = ['manga', 'manhwa', 'manhua', 'novel', 'anime', 'other'];
+const STATUSES: ReadingStatus[] = ['reading', 'completed', 'later', 'dropped'];
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+const asDay = (v: unknown): string | null => (typeof v === 'string' && DAY.test(v) ? v : null);
+
+function asResume(v: unknown): ResumePoint | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const r = v as Record<string, unknown>;
+  const at = typeof r.at === 'number' && Number.isFinite(r.at) && r.at > 0 ? r.at : 0;
+  if (!at) return undefined;
+  const key = typeof r.key === 'string' && r.key ? r.key : null;
+  const seconds = typeof r.seconds === 'number' && Number.isFinite(r.seconds) && r.seconds >= 0 ? Math.round(r.seconds) : 0;
+  return { key, seconds: key ? seconds : 0, at };
+}
 
 const asString = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const asNumber = (v: unknown, fallback = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
@@ -215,6 +246,8 @@ export function parseSynced(data: unknown, fallbackId?: string): SyncedEntry | n
 
   const type = TYPES.find((t) => t === d.type) ?? 'other';
   const status = STATUSES.find((s) => s === d.status) ?? null;
+  const resume = asResume(d.resume);
+  const datesAt = asNumber(d.datesAt);
   return {
     id,
     title: asString(d.title) ?? '',
@@ -233,6 +266,8 @@ export function parseSynced(data: unknown, fallbackId?: string): SyncedEntry | n
     addedAt: asNumber(d.addedAt, Date.now()),
     updatedAt: asNumber(d.updatedAt),
     chapterCount: Math.max(0, Math.floor(asNumber(d.chapterCount))),
+    ...(resume ? { resume } : {}),
+    ...(datesAt > 0 ? { startedOn: asDay(d.startedOn), finishedOn: asDay(d.finishedOn), datesAt } : {}),
   };
 }
 

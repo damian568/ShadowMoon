@@ -1,12 +1,11 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
 import React, { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { splitId } from '../providers';
 import type { MangaType } from '../providers/types';
-import { showTitleActions } from '../utils/titleActions';
+import { openTitle, showTitleActions } from '../utils/titleActions';
 import { progressOf, useEntry } from '../store/library';
 import { useScheme } from '../store/appearance';
 import { colors, radius, statusColors, typeColors, themedStyles } from '../theme';
@@ -39,7 +38,7 @@ function MangaCardBase({ manga, width, subtitle, selecting, selected, onToggle }
 
   return (
     <Pressable
-      onPress={() => (selecting ? onToggle?.(manga.id) : router.push({ pathname: '/manga/[id]', params: { id: manga.id } }))}
+      onPress={() => (selecting ? onToggle?.(manga.id) : openTitle(manga.id))}
       onLongPress={() => (selecting ? onToggle?.(manga.id) : showTitleActions(manga.title))}
       style={({ pressed }) => [{ width, opacity: pressed ? 0.8 : 1 }]}
     >
@@ -52,8 +51,8 @@ function MangaCardBase({ manga, width, subtitle, selecting, selected, onToggle }
           recyclingKey={manga.id}
           cachePolicy="memory-disk"
         />
-        <View style={[styles.typeBadge, { backgroundColor: typeColors[manga.type] }]}>
-          <Text style={styles.typeText}>{manga.type === 'other' ? 'COMIC' : manga.type.toUpperCase()}</Text>
+        <View style={[styles.typeBadge, { backgroundColor: typeColors[manga.type] ?? typeColors.other }]}>
+          <Text style={styles.typeText}>{manga.type === 'other' ? 'COMIC' : (manga.type ?? 'other').toUpperCase()}</Text>
         </View>
         {entry?.favorite && (
           <View style={styles.heart}>

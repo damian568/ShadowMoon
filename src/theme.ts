@@ -66,13 +66,27 @@ export const statusLabels = {
   reading: 'Reading',
   completed: 'Done',
   later: 'For later',
+  dropped: 'Dropped',
 } as const;
 
-/** Live like `colors` (they follow the scheme's accent, green and amber). */
+/** The same lists, named for anime. */
+export const animeStatusLabels = {
+  reading: 'Watching',
+  completed: 'Completed',
+  later: 'Planned',
+  dropped: 'Dropped',
+} as const;
+
+/** The name of a list in the library of one kind ("Reading" for manga, "Watching" for anime). */
+export const statusLabelFor = (status: keyof typeof statusLabels, kind: string): string =>
+  (kind === 'anime' ? animeStatusLabels : statusLabels)[status];
+
+/** Live like `colors` (they follow the scheme's accent, green, amber and red). */
 export const statusColors = {
   reading: colors.accent,
   completed: colors.success,
   later: colors.warning,
+  dropped: colors.danger,
 };
 
 /** Badge colours: pastel, with dark text, so the same in both schemes. */
@@ -81,6 +95,7 @@ export const typeColors: Record<string, string> = {
   manhwa: '#B48CFF',
   manhua: '#FF9F7F',
   novel: '#6FD6B0',
+  anime: '#FFD36F',
   other: '#9A96BD',
 };
 
@@ -101,6 +116,7 @@ export function applyScheme(next: Scheme) {
   statusColors.reading = colors.accent;
   statusColors.completed = colors.success;
   statusColors.later = colors.warning;
+  statusColors.dropped = colors.danger;
 }
 
 /**
