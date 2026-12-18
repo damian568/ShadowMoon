@@ -64,7 +64,24 @@ export interface SearchOptions {
   offset?: number;
   language: string;
   ratings: ContentRating[];
+  /** Extra filters (anime: genres, format, airing status, year). A source ignores the ones it does not know. */
+  filters?: TitleFilters;
 }
+
+export interface TitleFilters {
+  /** Every one of these genres. */
+  genres?: string[];
+  /** For anime: TV, MOVIE, OVA, ONA, SPECIAL, TV_SHORT. */
+  format?: string;
+  /** For anime: RELEASING, FINISHED, NOT_YET_RELEASED. */
+  status?: string;
+  /** The year it started. */
+  year?: number;
+}
+
+/** How many filters are chosen (for a "Filters (3)" label). */
+export const countFilters = (f: TitleFilters | undefined): number =>
+  (f?.genres?.length ?? 0) + (f?.format ? 1 : 0) + (f?.status ? 1 : 0) + (f?.year ? 1 : 0);
 
 export interface Page<T> {
   items: T[];

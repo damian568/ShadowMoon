@@ -12,7 +12,7 @@ import { colors, radius, spacing, themedStyles } from '../../theme';
 import { clockOfSeconds, dayText, isValidDay, secondsOfClock } from '../../utils/animeTime';
 import { Button } from '../ui';
 
-function Sheet({ visible, title, onClose, children }: { visible: boolean; title: string; onClose: () => void; children: React.ReactNode }) {
+export function Sheet({ visible, title, onClose, children }: { visible: boolean; title: string; onClose: () => void; children: React.ReactNode }) {
   useScheme();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>

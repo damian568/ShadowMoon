@@ -19,7 +19,7 @@ import {
   toManga,
   type RawAnime,
 } from '../providers/anilistAnime';
-import { isAnimeId, offersLanguage } from '../providers/types';
+import { countFilters, isAnimeId, offersLanguage } from '../providers/types';
 import { progressOf, toLite } from '../store/library';
 import { DEFAULT_SETTINGS, localDay, reducer, type Action, type LibraryEntry, type MangaLite, type State } from '../store/reducer';
 import { entryFromSynced, mergeEntry, parseSynced, toSynced } from '../sync/merge';
@@ -182,6 +182,32 @@ describe('AniList requests', () => {
     const sent = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(sent.variables).toMatchObject({ sort: ['POPULARITY_DESC'], page: 3 });
     expect(sent.variables.isAdult).toBeUndefined();
+  });
+
+  it('filters by genres, format, airing status and year', async () => {
+    const fetchMock = answer({ Page: { pageInfo: { total: 3, hasNextPage: false }, media: [raw()] } });
+    await anilistAnimeProvider.search(
+      searchOpts({ title: 'demon', limit: 20, filters: { genres: ['Action', 'Romance'], format: 'MOVIE', status: 'FINISHED', year: 2020 } }),
+    );
+    const sent = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(sent.variables).toMatchObject({ genres: ['Action', 'Romance'], format: 'MOVIE', status: 'FINISHED', year: '2020%' });
+    expect(sent.query).toContain('genre_in: $genres');
+    expect(sent.query).toContain('startDate_like: $year');
+  });
+
+  it('sends no filter it was not given, and ignores an unknown airing status', async () => {
+    const fetchMock = answer({ Page: { pageInfo: { total: 0, hasNextPage: false }, media: [] } });
+    await anilistAnimeProvider.search(searchOpts({ filters: { genres: [], status: 'SOMETHING' } }));
+    const sent = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).variables;
+    expect(sent.genres).toBeUndefined();
+    expect(sent.status).toBeUndefined();
+    expect(sent.format).toBeUndefined();
+    expect(sent.year).toBeUndefined();
+  });
+
+  it('counts the chosen filters', () => {
+    expect(countFilters(undefined)).toBe(0);
+    expect(countFilters({ genres: ['Action', 'Drama'], year: 2024 })).toBe(3);
   });
 
   it('reports AniList errors clearly', async () => {
