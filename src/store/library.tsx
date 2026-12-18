@@ -49,6 +49,8 @@ interface LibraryApi {
   setResume: (m: MangaLite, key: string | null, seconds: number) => void;
   /** Anime: set the start and finish days ("2026-12-18", or null for none). */
   setWatchDates: (m: MangaLite, startedOn: string | null, finishedOn: string | null) => void;
+  /** Anime: tick a whole season as already watched (every episode in `keys`), or untick it. Leaves your dates alone. */
+  setSeasonWatched: (m: MangaLite, keys: string[], watched: boolean) => void;
   updateSettings: (patch: Partial<Settings>) => void;
   resetLibrary: () => void;
   /** Used by the sync service: tell the store which account is signed in. */
@@ -146,6 +148,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       switchSource: (from, to) => dispatch({ type: 'switchSource', from, to, now: Date.now() }),
       setResume: (manga, key, seconds) => dispatch({ type: 'setResume', manga, key, seconds, now: Date.now() }),
       setWatchDates: (manga, startedOn, finishedOn) => dispatch({ type: 'setWatchDates', manga, startedOn, finishedOn, now: Date.now() }),
+      setSeasonWatched: (manga, keys, watched) => dispatch({ type: 'setSeasonWatched', manga, keys, watched, now: Date.now() }),
       updateSettings: (patch) => dispatch({ type: 'settings', patch }),
       resetLibrary: () => dispatch({ type: 'reset' }),
       adoptAccount: (uid) => dispatch({ type: 'adoptAccount', uid }),
